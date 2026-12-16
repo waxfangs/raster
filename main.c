@@ -25,8 +25,9 @@
 #include "rec.h"
 #include "log.h"
 #include "looks.h"
+#include "snap.h"
 
-#define VERSION "0.6.1"
+#define VERSION "0.7.0"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30
@@ -41,9 +42,9 @@ static int held[B_COUNT];
 static double held_since[B_COUNT];
 static int nintendo_labels = 1, flash_limit = 1;
 static int raw_btn[B_COUNT];
-static int raw_l2_axis = 2, raw_r2_axis = 5, raw_lx = 0, raw_ly = 1, raw_rx = 3, raw_ry = 4;
+static int raw_r3 = 10, raw_l2_axis = 2, raw_r2_axis = 5, raw_lx = 0, raw_ly = 1, raw_rx = 3, raw_ry = 4;
 static float stick_lx, stick_ly, stick_rx, stick_ry;
-static char clips_dir[256] = "clips", rec_dir[256] = "recordings";
+static char clips_dir[256] = "clips", rec_dir[256] = "recordings", snap_dir[256] = "snapshots";
 
 /* a pad SDL doesn't know: the setup SKIFF and GRAFT already made (pad.cfg) */
 enum { SRC_NONE, SRC_BTN, SRC_HAT, SRC_AXIS };
@@ -138,6 +139,8 @@ static void load_config(void)
         else if (!strcmp(k, "flash_limit")) flash_limit = atoi(v) != 0;
         else if (!strcmp(k, "clips_folder")) snprintf(clips_dir, sizeof(clips_dir), "%s", v);
         else if (!strcmp(k, "recordings_folder")) snprintf(rec_dir, sizeof(rec_dir), "%s", v);
+        else if (!strcmp(k, "snapshots_folder")) snprintf(snap_dir, sizeof(snap_dir), "%s", v);
+        else if (!strcmp(k, "raw_r3")) raw_r3 = atoi(v);
         else if (!strcmp(k, "raw_l2_axis")) raw_l2_axis = atoi(v);
         else if (!strcmp(k, "raw_r2_axis")) raw_r2_axis = atoi(v);
         else if (!strncmp(k, "raw_", 4))
@@ -585,6 +588,220 @@ static void undo(void)
     if (undo_n) say("Undone (%d more)", undo_n); else say("Undone (back to the start)");
 }
 
+/* ---------- MORPH: glide from where you are to a look ---------- */
+
+/* In LOOKS, SELECT on a look starts it: A is the picture as it was, B is the look, and
+ * the left stick slides from one to the other (and stays where you leave it, like a knob).
+ * A process that's on in only one of them fades in or out by its AMT. */
+static int morph_on;
+static float morph_t;                         /* 0 = where you were, 1 = the look */
+static Proc morph_a[PR_COUNT], morph_b[PR_COUNT];
+static char morph_name[48];
+static Proc line_was[PR_COUNT];               /* the clean recording screen's "what changed" (see change_line) */
+
+static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
+
+static void morph_apply(void)
+{
+    float t = morph_t;
+    for (int p = 0; p < PR_COUNT; p++) {
+        const Proc *a = &morph_a[p], *b = &morph_b[p];
+        const ProcDef *d = &PROC_DEF[p];
+        Proc *o = &pr[p];
+        if (a->on && b->on) {
+            o->on = 1;
+            o->x = lerpf(a->x, b->x, t);   o->y = lerpf(a->y, b->y, t);
+            o->px = lerpf(a->px, b->px, t); o->py = lerpf(a->py, b->py, t);
+            o->amt = lerpf(a->amt, b->amt, t);
+            for (int r = 0; r < d->nrows; r++)
+                o->v[r] = d->row[r].type == ROW_LEVEL ? lerpf(a->v[r], b->v[r], t) : (t < .5f ? a : b)->v[r];
+        } else if (a->on || b->on) {        /* on in one only: fade it by its amount */
+            const Proc *one = a->on ? a : b;
+            float w = a->on ? 1 - t : t;
+            *o = *one;
+            o->amt = one->amt * w;
+            o->on = w > .002f;
+        } else *o = *(t < .5f ? a : b);
+    }
+}
+
+static void morph_start(int look)
+{
+    Proc b[PR_COUNT];
+    if (!looks_get(look, b)) { say("Empty: nothing to morph to"); return; }
+    if (looks_is_factory(look) && !b[PR_CLIP].on) b[PR_CLIP] = pr[PR_CLIP];   /* as when a look is used: the clip keeps its speed */
+    memcpy(morph_a, pr, sizeof(pr));
+    memcpy(morph_b, b, sizeof(b));
+    morph_t = 0;
+    morph_on = 1;
+    snprintf(morph_name, sizeof(morph_name), "%s", looks_name(look));
+    looks_open = 0;
+    hint[0] = 0;
+    nlog("morph to: %s", morph_name);
+    say("MORPH to %.24s: left stick slides. SELECT+B ends", morph_name);
+}
+
+static void morph_end(void)
+{
+    if (!morph_on) { say("No morph: hold X, pick a look, press SELECT"); return; }
+    morph_on = 0;
+    say("Morph ended at %.0f%% of %.24s", morph_t * 100, morph_name);
+}
+
+/* ---------- LOOP: learn your stick moves, then play them back ---------- */
+
+/* SELECT+A: learn (every step, the sticks' settings are noted), SELECT+A: loop them,
+ * SELECT+A: stop. Only what moved while learning is played back. The end glides back
+ * into the start, so the loop has no jump. Grab a setting it's moving and it's yours again. */
+#define LOOP_MAX (20 * FPS)
+#define LOOP_EASE .4
+enum { KN_X, KN_Y, KN_PX, KN_PY, KN_AMT, KN_N };
+enum { LOOP_OFF, LOOP_LEARN, LOOP_PLAY };
+static float loop_k[LOOP_MAX][PR_COUNT][KN_N], loop_m[LOOP_MAX];
+static unsigned char loop_mask[PR_COUNT][KN_N], loop_mask_m;
+static int loop_state, loop_n;
+static double loop_pos;
+
+static float *knob(Proc *p, int k)
+{
+    switch (k) { case KN_X: return &p->x; case KN_Y: return &p->y; case KN_PX: return &p->px; case KN_PY: return &p->py; }
+    return &p->amt;
+}
+
+static void loop_play(void)
+{
+    int moved = 0;
+    memset(loop_mask, 0, sizeof(loop_mask));
+    loop_mask_m = 0;
+    if (loop_n >= FPS / 2) {
+        for (int p = 0; p < PR_COUNT; p++)
+            for (int k = 0; k < KN_N; k++) {
+                float lo = 1e9f, hi = -1e9f;
+                for (int i = 0; i < loop_n; i++) { float v = loop_k[i][p][k]; if (v < lo) lo = v; if (v > hi) hi = v; }
+                if (hi - lo > .004f) { loop_mask[p][k] = 1; moved++; }
+            }
+        float lo = 1e9f, hi = -1e9f;
+        for (int i = 0; i < loop_n; i++) { float v = loop_m[i]; if (v < lo) lo = v; if (v > hi) hi = v; }
+        if (lo >= 0 && hi - lo > .004f) { loop_mask_m = 1; moved++; }
+    }
+    if (!moved) { loop_state = LOOP_OFF; say(loop_n < FPS / 2 ? "Too short: nothing to loop" : "Nothing moved: no loop"); return; }
+    loop_state = LOOP_PLAY;
+    loop_pos = 0;
+    nlog("loop: %.1f s, %d settings", loop_n / (double)FPS, moved);
+    say("LOOP: %.1f s of your moves. SELECT+A stops", loop_n / (double)FPS);
+}
+
+static void loop_press(void)
+{
+    if (loop_state == LOOP_OFF) {
+        loop_state = LOOP_LEARN;
+        loop_n = 0;
+        say("LEARNING: move the sticks. SELECT+A to loop (20 s max)");
+    } else if (loop_state == LOOP_LEARN) loop_play();
+    else { loop_state = LOOP_OFF; say("Loop stopped: everything stays where it is"); }
+}
+
+/* you moved a setting the loop was moving: it's yours again */
+static void loop_take(int p, int k)
+{
+    if (loop_state != LOOP_PLAY) return;
+    if (k < 0) loop_mask_m = 0; else loop_mask[p][k] = 0;
+    int left = loop_mask_m;
+    for (int q = 0; q < PR_COUNT; q++) for (int j = 0; j < KN_N; j++) left += loop_mask[q][j];
+    if (!left) { loop_state = LOOP_OFF; say("Loop off: you took over every move"); }
+}
+
+/* once a step (1/30 s of the clip), so a loop plays the same in a recording as live */
+static void loop_tick(double sdt)
+{
+    if (loop_state == LOOP_LEARN) {
+        for (int p = 0; p < PR_COUNT; p++) for (int k = 0; k < KN_N; k++) loop_k[loop_n][p][k] = *knob(&pr[p], k);
+        loop_m[loop_n] = morph_on ? morph_t : -1;
+        if (++loop_n == LOOP_MAX) loop_play();
+        return;
+    }
+    if (loop_state != LOOP_PLAY) return;
+    double len = loop_n / (double)FPS, ease = len > 4 * LOOP_EASE ? LOOP_EASE : len / 4;
+    loop_pos = fmod(loop_pos + sdt, len);
+    double f = loop_pos * FPS;
+    int i = (int)f;
+    if (i >= loop_n) i = loop_n - 1;
+    int j = (i + 1) % loop_n;
+    float fr = (float)(f - i), w = 0;
+    if (loop_pos > len - ease) { w = (float)((loop_pos - (len - ease)) / ease); w = w * w * (3 - 2 * w); }
+    if (loop_mask_m && morph_on) {
+        morph_t = clampf(lerpf(lerpf(loop_m[i], loop_m[j], fr), loop_m[0], w), 0, 1);
+        morph_apply();
+    }
+    for (int p = 0; p < PR_COUNT; p++)
+        for (int k = 0; k < KN_N; k++) {
+            if (!loop_mask[p][k]) continue;
+            float v = lerpf(lerpf(loop_k[i][p][k], loop_k[j][p][k], fr), loop_k[0][p][k], w);
+            *knob(&pr[p], k) = v;
+            if (!(loop_mask_m && morph_on)) { *knob(&settled[p], k) = v; *knob(&line_was[p], k) = v; }
+        }
+    /* the loop's moves aren't changes of yours: not for undo, not for the clean screen's line */
+    if (loop_mask_m && morph_on) { memcpy(settled, pr, sizeof(pr)); memcpy(line_was, pr, sizeof(pr)); }
+}
+
+/* ---------- SNAPSHOT: the picture as a PNG ---------- */
+
+/* R3 (click the right stick) or SELECT+X. Saved on a thread of its own, so the picture
+ * (and a recording) never waits for the card. */
+static int snap_want;
+static struct { pthread_t th; int busy, ok; volatile int done; uint8_t *px; char path[600], name[64]; } snapjob;
+static pthread_mutex_t snap_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static void *snap_run(void *arg)
+{
+    (void)arg;
+    int ok = snap_png(snapjob.path, snapjob.px, PW, PH);
+    pthread_mutex_lock(&snap_mu);
+    snapjob.ok = ok;
+    snapjob.done = 1;
+    pthread_mutex_unlock(&snap_mu);
+    return NULL;
+}
+
+static void snap_collect(int wait)
+{
+    if (!snapjob.busy) return;
+    pthread_mutex_lock(&snap_mu);
+    int done = snapjob.done;
+    pthread_mutex_unlock(&snap_mu);
+    if (!done && !wait) return;
+    pthread_join(snapjob.th, NULL);
+    snapjob.busy = 0;
+    free(snapjob.px);
+    snapjob.px = NULL;
+    nlog("snapshot %s: %s", snapjob.path, snapjob.ok ? "ok" : "PROBLEM");
+    if (snapjob.ok) say("Snapshot: %s/%s", snap_dir, snapjob.name);
+    else say("Couldn't save the snapshot: card full or removed?");
+}
+
+static void snap_take(const uint8_t *rgba)
+{
+    snap_want = 0;
+    if (snapjob.busy) { say("Still saving the last snapshot"); return; }
+    mkdir(snap_dir, 0755);
+    struct statvfs v;
+    if (statvfs(snap_dir, &v) == 0 && ((unsigned long long)v.f_bavail * v.f_frsize >> 20) < 5) { say("Can't snapshot: the card is full"); return; }
+    int n = 1;
+    for (; n < 10000; n++) {
+        snprintf(snapjob.name, sizeof(snapjob.name), "snap_%03d.png", n);
+        snprintf(snapjob.path, sizeof(snapjob.path), "%s/%s", snap_dir, snapjob.name);
+        if (access(snapjob.path, F_OK) != 0) break;
+    }
+    if (n == 10000) { say("Can't snapshot: the snapshots folder is full"); return; }
+    if (!(snapjob.px = malloc((size_t)PW * PH * 4))) { say("Can't snapshot: not enough memory"); return; }
+    memcpy(snapjob.px, rgba, (size_t)PW * PH * 4);
+    snapjob.done = 0;
+    if (pthread_create(&snapjob.th, NULL, snap_run, NULL)) { free(snapjob.px); snapjob.px = NULL; say("Couldn't save the snapshot"); return; }
+    snapjob.busy = 1;
+}
+
+static void snap_press(void) { if (!browse) snap_want = 1; }
+
 /* ---------- buttons ---------- */
 
 static void change_row(int dir)
@@ -620,6 +837,7 @@ static void nudge(void)
     p->px = clampf(p->px + (frand() - .5f) * .3f, -1, 1);
     p->py = clampf(p->py + (frand() - .5f) * .3f, -1, 1);
     p->on = 1;
+    for (int k = KN_X; k <= KN_PY; k++) loop_take(sel, k);
 }
 
 static void press(int b)
@@ -629,6 +847,13 @@ static void press(int b)
     held_since[b] = clock_now();
     undo_keep();
     if (browse) { browse_press(b); return; }
+    if (held[B_SELECT] && b != B_SELECT) {        /* SELECT + a button */
+        switch (b) {
+        case B_A: select_used = 1; loop_press(); return;
+        case B_B: select_used = 1; morph_end(); return;
+        case B_X: select_used = x_used = 1; snap_press(); return;
+        }
+    }
     const ProcDef *d = &PROC_DEF[sel];
     if (looks_open) {
         int n = looks_count(), ask = look_ask;
@@ -645,6 +870,8 @@ static void press(int b)
                 Proc clip_now = pr[PR_CLIP];
                 int orig = looks_is_factory(look_row);
                 looks_get(look_row, pr);
+                morph_on = 0;
+                if (loop_state == LOOP_PLAY) loop_state = LOOP_OFF;   /* it would pull the look's settings back */
                 /* trying looks on a slow or backwards clip: it stays that way, unless the look has its own */
                 if (orig && !pr[PR_CLIP].on) pr[PR_CLIP] = clip_now;
                 say("%s", looks_name(look_row)); hint[0] = 0; nlog("look: %s", looks_name(look_row));
@@ -666,6 +893,11 @@ static void press(int b)
             return;
         case B_B: looks_open = 0; return;
         case B_X: looks_open = 0; x_used = 1; return;
+        case B_SELECT:
+            select_used = 1;
+            if (looks_used(look_row)) { if (loop_state == LOOP_PLAY) loop_state = LOOP_OFF; morph_start(look_row); }
+            else say("Empty: nothing to morph to");
+            return;
         }
     }
     if (b == B_UP || b == B_DOWN || b == B_A || b == B_Y || (menu_open && (b == B_LEFT || b == B_RIGHT))) touched = sel;
@@ -688,7 +920,7 @@ static void press(int b)
         say("%s: %s", d->name, r->choice[(int)pr[sel].v[0]]);
     } break;
     case B_A: pr[sel].on = !pr[sel].on; break;
-    case B_B: { int on = pr[sel].on; proc_default(sel, &pr[sel]); pr[sel].on = on; say("%s reset", d->name); } break;
+    case B_B: { int on = pr[sel].on; proc_default(sel, &pr[sel]); pr[sel].on = on; for (int k = 0; k < KN_N; k++) loop_take(sel, k); say("%s reset", d->name); } break;
     case B_X: x_used = 0; break;               /* tap: freeze; hold: looks (see hands) */
     case B_Y: y_used = 0; break;               /* tap: nudge; hold: undo (see hands) */
     case B_L1: if (nclips) open_clip(cur_clip - 1, -1); break;
@@ -784,6 +1016,11 @@ static void pad_raw_event(const SDL_Event *e)
         && e->jbutton.button == raw_btn[B_MENU]) {
         if (e->type == SDL_JOYBUTTONDOWN) press(B_MENU); else release(B_MENU);
     }
+    if (e->type == SDL_JOYBUTTONDOWN && pmap[P_R3].type == SRC_NONE && e->jbutton.button == raw_r3) {
+        int taken = 0;                   /* pad.cfg has no right stick click: raw_r3, if nothing else uses it */
+        for (int p = 0; p < P_COUNT; p++) if (pmap[p].type == SRC_BTN && pmap[p].idx == raw_r3) taken = 1;
+        if (!taken) snap_press();
+    }
     for (int p = 0; p < P_COUNT; p++) {
         const Src *m = &pmap[p];
         if (e->type == SDL_JOYBUTTONDOWN || e->type == SDL_JOYBUTTONUP) {
@@ -791,6 +1028,7 @@ static void pad_raw_event(const SDL_Event *e)
             int down = e->type == SDL_JOYBUTTONDOWN;
             if (p < B_COUNT) { if (down) press(p); else release(p); }
             else if (p == P_L3 && down) light_next();
+            else if (p == P_R3 && down) snap_press();
         } else if (e->type == SDL_JOYHATMOTION) {
             if (m->type != SRC_HAT || m->idx != e->jhat.hat || p >= B_COUNT) continue;
             int on = (e->jhat.value & m->val) != 0;
@@ -826,15 +1064,33 @@ static void hands(float dt)
 {
     Proc *p = &pr[sel], behind = *p;
     float rx = shape_stick(stick_rx), ry = shape_stick(stick_ry), lx = shape_stick(stick_lx), ly = shape_stick(stick_ly);
+    int morphed = 0;
+    if (morph_on && !browse && (lx || ly)) {       /* MORPH: the left stick slides between the two */
+        morphed = 1;
+        if (lx) {
+            morph_t = clampf(morph_t + lx * .35f * dt, 0, 1);
+            morph_apply();
+            loop_take(0, -1);
+        }
+        lx = ly = 0;
+        touched = sel;
+    }
     if (rx || ry || lx || ly) {
         p->x = clampf(p->x + rx * .45f * dt, 0, 1);
         p->y = clampf(p->y - ry * .45f * dt, 0, 1);
         p->px = clampf(p->px + lx * .6f * dt, -1, 1);
         p->py = clampf(p->py - ly * .6f * dt, -1, 1);
+        if (!browse) {
+            if (rx) loop_take(sel, KN_X);
+            if (ry) loop_take(sel, KN_Y);
+            if (lx) loop_take(sel, KN_PX);
+            if (ly) loop_take(sel, KN_PY);
+        }
     }
     if (rx || ry || lx || ly || held[B_L2] || held[B_R2]) touched = sel;
     if (held[B_L2]) p->amt = clampf(p->amt - .6f * dt, 0, 1);
     if (held[B_R2]) p->amt = clampf(p->amt + .6f * dt, 0, 1);
+    if ((held[B_L2] || held[B_R2]) && !browse && !(held[B_L2] && held[B_R2])) loop_take(sel, KN_AMT);
     if (browse) *p = behind;             /* nothing moves behind the CLIPS screen */
     /* menu rows repeat when held */
     static double next_rep;
@@ -859,7 +1115,7 @@ static void hands(float dt)
     }
     /* a stick or trigger let go: that was one change */
     static double moved;
-    if (rx || ry || lx || ly || held[B_L2] || held[B_R2]) moved = now;
+    if (rx || ry || lx || ly || morphed || held[B_L2] || held[B_R2]) moved = now;
     if (!browse && now - moved > .3) undo_keep();
     if (held[B_MENU] && now - held_since[B_MENU] > 1.6) running = 0;   /* hold MENU to leave */
     if (browse && (dirb == B_UP || dirb == B_DOWN) && now - held_since[dirb] > .4 && now > next_rep) {
@@ -1025,7 +1281,7 @@ static void draw_browse(int sw, int sh, double now)
 /* on the clean screen: one line about what's being changed, for a second */
 static const char *change_line(double now)
 {
-    static Proc was[PR_COUNT];
+    Proc *was = line_was;
     static int was_sel = -1, was_rec;
     static char line[160];
     static double until;
@@ -1049,7 +1305,7 @@ static const char *change_line(double now)
             until = now + 1;
         }
     } else until = 0;
-    memcpy(was, pr, sizeof(was));
+    memcpy(line_was, pr, sizeof(line_was));
     was_sel = sel; was_rec = clean;
     return clean && now < until ? line : NULL;
 }
@@ -1071,7 +1327,7 @@ static void draw_hud(int sw, int sh, double now, float fps)
             R(x, 11, 26, 26, C_TEAL);
             T(x + 6, 11, 24, 0x0b0b0cff, "A");
             x += 36;
-            float room = W - x - 150 - (rec ? 180 : 0) - (frozen ? 124 : 0);
+            float room = W - x - 150 - (rec ? 180 : 0) - (frozen ? 124 : 0) - (morph_on ? 172 : 0) - (loop_state ? 104 : 0);
             if (vidb) room = room / 2 - 40;
             snprintf(b, sizeof(b), "%.100s", nm(clip[cur_clip])); fit(b, 22, room);
             x += T(x, 11, 22, C_TEXT, b) + 24;
@@ -1090,12 +1346,33 @@ static void draw_hud(int sw, int sh, double now, float fps)
         rx -= hud_text_w(22 * k, b) / k; T(rx, 11, 22, C_DIM, b);
         if (flash_limit) { rx -= 30; R(rx, 18, 12, 12, C_TEAL); }
         if (frozen) { rx -= 120; R(rx, 9, 104, 30, C_AMBER); T(rx + 12, 11, 22, 0x0b0b0cff, "FREEZE"); }
+        if (loop_state) {                /* LEARN (red, blinking) or LOOP (teal) */
+            int learn = loop_state == LOOP_LEARN;
+            const char *lt = learn ? "LEARN" : "LOOP";
+            float w = hud_text_w(20 * k, lt) / k + 34;
+            rx -= w + 16;
+            R(rx, 9, w, 30, 0x121214ccu);
+            hud_frame(rx * k, 9 * k, w * k, 30 * k, 1.5f * k, learn ? C_RED : C_TEAL);
+            if (!learn || fmod(now, 1.0) < .6) R(rx + 10, 18, 10, 10, learn ? C_RED : C_TEAL);
+            T(rx + 26, 13, 20, learn ? C_RED : C_TEAL, lt);
+        }
+        if (morph_on) {                  /* MORPH and how far: a bar that fills toward the look */
+            float w = 152;
+            rx -= w + 16;
+            R(rx, 9, w, 30, 0x121214ccu);
+            R(rx, 9, w * morph_t, 30, 0x3fd8c838u);
+            hud_frame(rx * k, 9 * k, w * k, 30 * k, 1.5f * k, C_TEAL);
+            snprintf(b, sizeof(b), "MORPH %3.0f%%", morph_t * 100);
+            T(rx + 12, 13, 20, C_TEAL, b);
+        }
         rec_x = rx - 12;
     }
     int clean = rec && !hud_on;
     const char *line = change_line(now);
     if (clean) {
         R(W - 30, 18, 12, 12, C_RED);
+        if (loop_state == LOOP_PLAY || (loop_state == LOOP_LEARN && fmod(now, 1.0) < .6))
+            hud_frame((W - 52) * k, 18 * k, 12 * k, 12 * k, 2 * k, loop_state == LOOP_LEARN ? C_RED : C_TEAL);
         if (!line && now < toast_until && toast[0]) line = toast;
         if (!line && hint[0]) line = hint;
         if (line) {
@@ -1152,9 +1429,13 @@ static void draw_hud(int sw, int sh, double now, float fps)
         R(bxp, byp, 74, 74, 0xffffff08u);
         hud_frame(bxp * k, byp * k, 74 * k, 74 * k, 1 * k, 0x3a3a3eff);
         R(bxp + 36.5f, byp, 1, 74, C_LINE); R(bxp, byp + 36.5f, 74, 1, C_LINE);
+        if (loop_state == LOOP_LEARN || (loop_state == LOOP_PLAY && (loop_mask[sel][KN_X] || loop_mask[sel][KN_Y])))
+            for (int i = 0; i < loop_n; i += 2)          /* the path the loop draws with this process's two settings */
+                R(bxp + 5 + loop_k[i][sel][KN_X] * 64 - 1.5f, byp + 5 + (1 - loop_k[i][sel][KN_Y]) * 64 - 1.5f, 3, 3,
+                  loop_state == LOOP_LEARN ? 0xff5a4e70u : 0x3fd8c870u);
         R(bxp + 5 + p->x * 64 - 5, byp + 5 + (1 - p->y) * 64 - 5, 10, 10, C_AMBER);
 
-        T(16, 768 - 30, 14, 0xa3a19aff, "A on  B reset  X freeze/LOOKS  Y nudge/UNDO  UP/DN mode  L1/R1 clip  START rec/CLIPS  SELECT hide/SETTINGS  L2+R2 QUIT (CAPS=hold)");
+        T(16, 768 - 30, 13.5f, 0xa3a19aff, "A on  B reset  X freeze/LOOKS  Y nudge/UNDO  U/D mode  L1/R1 clip  START rec/CLIPS  SEL hide/SETTINGS  SEL+A loop  R3 snap  L2+R2 QUIT");
 
         if (menu_open) {
             float mx = W - 470, my = 60, mw = 454, mh = y0 - 74;
@@ -1190,7 +1471,7 @@ static void draw_hud(int sw, int sh, double now, float fps)
             R(mx, my, mw, mh, 0x0a0a0bf2u);
             hud_frame(mx * k, my * k, mw * k, mh * k, 1 * k, C_LINE);
             T(mx + 20, my + 14, 30, C_AMBER, "LOOKS");
-            int n = looks_count(), vis = (int)((mh - 120) / 36), top = look_row - vis / 2;
+            int n = looks_count(), vis = (int)((mh - 144) / 36), top = look_row - vis / 2;
             if (vis < 4) vis = 4;
             if (top > n - vis) top = n - vis;
             if (top < 0) top = 0;
@@ -1206,6 +1487,7 @@ static void draw_hud(int sw, int sh, double now, float fps)
             }
             R(mx + mw - 10, my + 58, 4, vis * 36, 0x26262aff);
             R(mx + mw - 10, my + 58 + (float)top / n * vis * 36, 4, (float)vis / n * vis * 36, C_DIM);
+            T(mx + 20, my + mh - 80, 15, C_TEAL, "SELECT morph to it (left stick slides)");
             T(mx + 20, my + mh - 56, 15, 0xa3a19aff, "A use   Y save here   START original   B close");
             T(mx + 20, my + mh - 32, 15, 0xa3a19aff, "LEFT/RIGHT 10 steps   L1 first   R1 first empty");
         }
@@ -1398,6 +1680,7 @@ int main(int argc, char **argv)
                 if (!e.key.repeat) {
                     input_log("key %d (%s) -> %s", (int)e.key.keysym.sym, SDL_GetKeyName(e.key.keysym.sym),
                               key_to_btn(e.key.keysym.sym) >= 0 ? BNAME[key_to_btn(e.key.keysym.sym)] : "nothing");
+                    if (e.key.keysym.sym == SDLK_p) snap_press();
                     press(key_to_btn(e.key.keysym.sym));
                 }
                 break;
@@ -1407,6 +1690,7 @@ int main(int argc, char **argv)
                           SDL_GameControllerGetStringForButton((SDL_GameControllerButton)e.cbutton.button),
                           cbutton_to_btn(e.cbutton.button) >= 0 ? BNAME[cbutton_to_btn(e.cbutton.button)] : "nothing");
                 if (e.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK) light_next();
+                if (e.cbutton.button == SDL_CONTROLLER_BUTTON_RIGHTSTICK) snap_press();
                 press(cbutton_to_btn(e.cbutton.button));
                 break;
             case SDL_CONTROLLERBUTTONUP: release(cbutton_to_btn(e.cbutton.button)); break;
@@ -1436,6 +1720,7 @@ int main(int argc, char **argv)
                 }
                 if (pad_learned) { pad_raw_event(&e); break; }
                 if (e.type == SDL_JOYBUTTONDOWN && e.jbutton.button == 9) light_next();      /* the usual place for a left stick click */
+                if (e.type == SDL_JOYBUTTONDOWN && e.jbutton.button == raw_r3) snap_press();  /* ... and the right one */
                 for (int b = 0; b < B_COUNT; b++)
                     if (raw_btn[b] == e.jbutton.button) { if (e.type == SDL_JOYBUTTONDOWN) press(b); else release(b); }
                 break;
@@ -1519,11 +1804,13 @@ int main(int argc, char **argv)
                 if (lag > (rec ? .01 : .4)) clipb_t -= lag;
                 if (video_failed(vidb)) { close_b(); vidb_failed = 1; say("Clip B is damaged: using an echo instead"); }
             }
+            loop_tick(sdt);
             note_effects();
             engine_step(pr, (float)now, (float)sdt, flash_limit, frozen);
             steps++;
+            if (rec || snap_want) engine_read(frame_px);
+            if (snap_want) snap_take(frame_px);
             if (rec) {
-                engine_read(frame_px);
                 rec_push(rec, frame_px, 2000);
                 static int look; int low = 0;
                 if (++look % FPS == 0) { long mb = card_mb(); low = mb >= 0 && mb < 12; }
@@ -1536,6 +1823,7 @@ int main(int argc, char **argv)
             }
         }
 
+        snap_collect(0);
         if (browse) {
             browse_tick(now);
             draw_browse(sw, sh, now);
@@ -1566,6 +1854,7 @@ int main(int argc, char **argv)
     }
 
     if (rec) rec_toggle();
+    snap_collect(1);
     job.quit = 1;
     job_collect(1);
     for (int i = 0; i < ninfos; i++) free(infos[i]);

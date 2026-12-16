@@ -6,7 +6,7 @@ ifeq ($(shell uname -m),aarch64)
 CFLAGS += -mcpu=cortex-a53
 endif
 FF  ?= third/ffmpeg-arm64
-SRC  = main.c engine.c looks.c gl.c hud.c video.c rec.c log.c
+SRC  = main.c engine.c looks.c gl.c hud.c video.c rec.c snap.c log.c
 FFLIBS = $(FF)/lib/libavformat.a $(FF)/lib/libavcodec.a $(FF)/lib/libswscale.a $(FF)/lib/libavutil.a
 
 raster: $(SRC) $(wildcard *.h)
@@ -14,10 +14,11 @@ raster: $(SRC) $(wildcard *.h)
 
 # the Brick Pro's own system: copy the Apps folder onto the SD card
 trimui: raster
-> rm -rf dist && mkdir -p dist/Apps/RASTER/clips dist/Apps/RASTER/recordings
+> rm -rf dist && mkdir -p dist/Apps/RASTER/clips dist/Apps/RASTER/recordings dist/Apps/RASTER/snapshots
 > cp -r raster README.txt licenses trimui/launch.sh trimui/config.json trimui/icon.png trimui/controls.cfg dist/Apps/RASTER/
 > cp trimui/clips-readme.txt dist/Apps/RASTER/clips/README.txt
 > cp trimui/recordings-readme.txt dist/Apps/RASTER/recordings/README.txt
+> cp trimui/snapshots-readme.txt dist/Apps/RASTER/snapshots/README.txt
 > chmod +x dist/Apps/RASTER/raster dist/Apps/RASTER/launch.sh
 
 # every look, through the real shaders, without a screen (needs Mesa EGL)

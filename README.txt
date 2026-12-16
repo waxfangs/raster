@@ -1,4 +1,4 @@
-RASTER 0.5 - a video processor for the TrimUI Brick Pro (unit 1)
+RASTER 0.7 - a video processor for the TrimUI Brick Pro (unit 1)
 
 INSTALLING: merge the Apps folder onto the SD card. If your computer or iPad asks to
 "Replace" the Apps folder, don't: that would delete your other apps and clips. Open
@@ -30,6 +30,9 @@ The picture runs through these processes, left to right:
   L1 / R1           previous / next clip    SELECT   hide the screen text
   Hold SELECT       its settings (same as MENU)
   START             RESAMPLE: record the picture to recordings/rs_001.mp4 (again to stop)
+  Click right stick SNAPSHOT: save the picture to snapshots/snap_001.png (SELECT + X too)
+  SELECT + A        LOOP: learn your stick moves, then play them back (see below)
+  SELECT + B        end a MORPH
   Hold START        CLIPS: choose another clip
   Hold L2 + R2      quit (hold MENU works too, if your Brick sends MENU)
 
@@ -49,6 +52,22 @@ LOOKS (hold X): whole set-ups to start from. 100 places: 1-25 start as looks tha
   the highlighted place (press twice to replace, any place, even 1-25). START puts the
   original back in places 1-25. LEFT / RIGHT jump 10, L1 goes to the top, R1 to the first
   empty place. Everything you save is kept in looks.cfg (older saves move to 26 onward).
+
+MORPH: in LOOKS, press SELECT on a look. Now the left stick slides from the picture you
+  had (left) to that look (right), and stays where you leave it. MORPH and how far shows
+  at the top. Processes that are on in only one of the two fade in or out. Other changes
+  you make are kept until you slide again. SELECT + B ends it, right where it is.
+
+LOOP: press SELECT + A and move the sticks and triggers (up to 20 seconds; LEARN shows at
+  the top). Press SELECT + A again and Raster plays those moves back, over and over, so
+  your hands are free. Only what you moved is looped, and the end glides back into the
+  start with no jump. The right-stick box draws the path of your moves. Move a setting
+  the loop is moving and it's yours again. SELECT + A a third time stops it. A loop can
+  slide a MORPH too: start the morph first, then learn the loop with the left stick.
+  A loop plays at the same speed in a recording as on the screen.
+
+SNAPSHOT: click the right stick, any time, even while recording. 640x480 PNG, none of
+  the screen text. If the click does nothing, see raw_r3 in controls.cfg.
 
 WOBBLE (in every process's settings) moves a setting by itself. WOBBLE MOVES picks
 which one. WOBBLE FROM picks what drives it: its own CLOCK, the CHAIN (the wobble of
