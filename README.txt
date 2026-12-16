@@ -1,4 +1,4 @@
-RASTER 0.4 - a video processor for the TrimUI Brick Pro (unit 1)
+RASTER 0.5 - a video processor for the TrimUI Brick Pro (unit 1)
 
 INSTALLING: merge the Apps folder onto the SD card. If your computer or iPad asks to
 "Replace" the Apps folder, don't: that would delete your other apps and clips. Open
@@ -7,7 +7,8 @@ Apps on the card and copy just the RASTER folder's files in instead.
 Put videos in Apps/RASTER/clips, then open Raster from Apps. 720p or 1080p at 30 fps
 (H.264) works best. 4K is too big for the Brick and is refused.
 
-The picture runs through ten processes, left to right:
+The picture runs through these processes, left to right:
+  CLP  CLIP      how the clip plays: forward, reverse or bounce, an eighth to double speed
   TIM  TIME      each part of the picture comes from a different moment (slit-scan)
   PAT  PATTERN   waves, rings, spiral, checker, dots, noise, plasma: mixed in, bending
                  the picture, or a matte for KEY
@@ -24,13 +25,18 @@ The picture runs through ten processes, left to right:
   D-pad left/right  choose a process        A        on / off
   D-pad up/down     change its mode         B        reset it
   Right stick       its two main settings   X        freeze the clip (hold: LOOKS)
-  Left stick        its position / drift    Y        nudge (small random change)
+  Left stick        its position / drift    Y        nudge (small random change; hold: undo)
   L2 / R2           less / more             MENU     its settings (one list)
   L1 / R1           previous / next clip    SELECT   hide the screen text
   Hold SELECT       its settings (same as MENU)
   START             RESAMPLE: record what you see to clips/rs_001.mp4 (again to stop)
   Hold START        CLIPS: choose another clip
   Hold L2 + R2      quit (hold MENU works too, if your Brick sends MENU)
+
+UNDO: hold Y to take back your last change, and keep holding to go further back (40 steps).
+
+SLOW MOTION is smoothest with clips filmed at 60, 120 or 240 fps. Reverse can pause for a
+moment when it starts, while the Brick reads that part of the clip.
 
 CLIPS is the first screen, and nothing plays until you choose. Up / down picks, A opens,
   B goes back, Y makes a clip the second one (B) for KEY. From the visuals, hold START.

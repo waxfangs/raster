@@ -1,5 +1,5 @@
 /* RASTER - a video processor for the TrimUI Brick Pro.
- * Play clips from the SD card through a chain of ten processes, steer them with the
+ * Play clips from the SD card through a chain of processes, steer them with the
  * sticks, and RESAMPLE: record the result as a new clip that can be processed again.
  * KEY can bring in a second clip (B). */
 #include <stdio.h>
@@ -24,7 +24,7 @@
 #include "log.h"
 #include "looks.h"
 
-#define VERSION "0.4.0"
+#define VERSION "0.5.0"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30
@@ -61,7 +61,7 @@ static double clock_now(void) { return (double)(SDL_GetPerformanceCounter() - pe
 static Proc pr[PR_COUNT];
 static int sel = PR_FEED, menu_open, menu_row, hud_on = 1, frozen;
 static int touched = PR_FEED;                 /* the process changed last (for the hints) */
-static int start_used = 1, looks_open, look_row = MY_LOOKS, look_ask = -1, x_used;
+static int start_used = 1, looks_open, look_row = MY_LOOKS, look_ask = -1, x_used, y_used = 1;
 #define LOOKS_FILE "looks.cfg"
 static char hint[128];                        /* why the picture is black or stuck */
 static char toast[128];
@@ -359,7 +359,7 @@ static void browse_open(void)
 
 static void browse_close(void)
 {
-    start_used = select_used = x_used = 1;
+    start_used = select_used = x_used = y_used = 1;
     browse = 0;
     job.quit = 1;
     job_collect(1);                      /* the visuals get the whole chip */
@@ -450,6 +450,32 @@ static void rec_toggle(void)
     say("Recording %s", rec_name);
 }
 
+/* ---------- undo ---------- */
+
+/* Every change is one step: a button press, or a stick or trigger moved and let go.
+ * settled = the settings before the change being made now. */
+#define UNDO_N 40
+static Proc undo_buf[UNDO_N][PR_COUNT], settled[PR_COUNT];
+static int undo_n;
+
+static void undo_keep(void)
+{
+    if (!memcmp(settled, pr, sizeof(pr))) return;
+    if (undo_n == UNDO_N) { memmove(undo_buf[0], undo_buf[1], sizeof(undo_buf[0]) * (UNDO_N - 1)); undo_n--; }
+    memcpy(undo_buf[undo_n++], settled, sizeof(settled));
+    memcpy(settled, pr, sizeof(pr));
+}
+
+static void undo(void)
+{
+    undo_keep();
+    if (!undo_n) { say("Nothing left to undo"); return; }
+    memcpy(pr, undo_buf[--undo_n], sizeof(pr));
+    memcpy(settled, pr, sizeof(pr));
+    hint[0] = 0;
+    if (undo_n) say("Undone (%d more)", undo_n); else say("Undone (back to the start)");
+}
+
 /* ---------- buttons ---------- */
 
 static void change_row(int dir)
@@ -474,11 +500,25 @@ static void open_menu(void)
     if (menu_row >= PROC_DEF[sel].nrows) menu_row = 0;
 }
 
+/* a small random change, never a wreck */
+static void nudge(void)
+{
+    undo_keep();
+    Proc *p = &pr[sel];
+    touched = sel;
+    p->x = clampf(p->x + (frand() - .5f) * .24f, 0, 1);
+    p->y = clampf(p->y + (frand() - .5f) * .24f, 0, 1);
+    p->px = clampf(p->px + (frand() - .5f) * .3f, -1, 1);
+    p->py = clampf(p->py + (frand() - .5f) * .3f, -1, 1);
+    p->on = 1;
+}
+
 static void press(int b)
 {
     if (b < 0) return;
     held[b] = 1;
     held_since[b] = clock_now();
+    undo_keep();
     if (browse) { browse_press(b); return; }
     const ProcDef *d = &PROC_DEF[sel];
     if (looks_open) {
@@ -490,7 +530,13 @@ static void press(int b)
         case B_LEFT: look_row = 0; return;
         case B_RIGHT: look_row = MY_LOOKS; return;
         case B_A:
-            if (looks_get(look_row, pr)) { say("%s", looks_name(look_row)); hint[0] = 0; nlog("look: %s", looks_name(look_row)); }
+            if (looks_used(look_row)) {
+                Proc clip_now = pr[PR_CLIP];
+                looks_get(look_row, pr);
+                /* trying looks on a slow or backwards clip: it stays that way, unless the look has its own */
+                if (look_row > MY_LOOKS && !pr[PR_CLIP].on) pr[PR_CLIP] = clip_now;
+                say("%s", looks_name(look_row)); hint[0] = 0; nlog("look: %s", looks_name(look_row));
+            }
             else say("Empty: press Y to save this look here");
             return;
         case B_Y:
@@ -525,14 +571,7 @@ static void press(int b)
     case B_A: pr[sel].on = !pr[sel].on; break;
     case B_B: { int on = pr[sel].on; proc_default(sel, &pr[sel]); pr[sel].on = on; say("%s reset", d->name); } break;
     case B_X: x_used = 0; break;               /* tap: freeze; hold: looks (see hands) */
-    case B_Y: {                       /* a gentle nudge, never a wreck */
-        Proc *p = &pr[sel];
-        p->x = clampf(p->x + (frand() - .5f) * .24f, 0, 1);
-        p->y = clampf(p->y + (frand() - .5f) * .24f, 0, 1);
-        p->px = clampf(p->px + (frand() - .5f) * .3f, -1, 1);
-        p->py = clampf(p->py + (frand() - .5f) * .3f, -1, 1);
-        if (!p->on) p->on = 1;
-    } break;
+    case B_Y: y_used = 0; break;               /* tap: nudge; hold: undo (see hands) */
     case B_L1: if (nclips) open_clip(cur_clip - 1, -1); break;
     case B_R1: if (nclips) open_clip(cur_clip + 1, 1); break;
     case B_START: start_used = 0; break;       /* tap: record; hold: CLIPS (see hands) */
@@ -552,6 +591,8 @@ static void release(int b)
     if (b == B_MENU && held[b]) {
         if (clock_now() - held_since[b] < 1.2) open_menu();
     }
+    if (b == B_Y && held[b] && !y_used) nudge();
+    if (b == B_Y) y_used = 1;
     if (b == B_X && held[b] && !x_used) { frozen = !frozen; say(frozen ? "Frozen (the processes keep running)" : "Playing"); }
     if (b == B_SELECT && held[b] && !select_used) { hud_on = !hud_on; if (!hud_on) menu_open = looks_open = 0; }
     if ((b == B_L2 || b == B_R2) && quit_warned) { quit_warned = 0; toast[0] = 0; }
@@ -690,6 +731,16 @@ static void hands(float dt)
         next_rep = now + .1;
         look_row = (look_row + looks_count() + (dirb == B_UP ? -1 : 1)) % looks_count();
     }
+    static double undo_next;
+    if (!browse && !looks_open && held[B_Y] && now - held_since[B_Y] > .6 && (!y_used || now > undo_next)) {   /* hold Y: undo, and again */
+        y_used = 1;
+        undo_next = now + .7;
+        undo();
+    }
+    /* a stick or trigger let go: that was one change */
+    static double moved;
+    if (rx || ry || lx || ly || held[B_L2] || held[B_R2]) moved = now;
+    if (!browse && now - moved > .3) undo_keep();
     if (held[B_MENU] && now - held_since[B_MENU] > 1.6) running = 0;   /* hold MENU to leave */
     if (browse && (dirb == B_UP || dirb == B_DOWN) && now - held_since[dirb] > .4 && now > next_rep) {
         next_rep = now + .09;
@@ -720,8 +771,8 @@ static void hands(float dt)
 
 static const Proc *blame(int *which)
 {
-    if (pr[touched].on) { *which = touched; return &pr[touched]; }
-    for (int p = PR_COUNT - 1; p >= 0; p--) if (pr[p].on) { *which = p; return &pr[p]; }
+    if (pr[touched].on && touched != PR_CLIP) { *which = touched; return &pr[touched]; }
+    for (int p = PR_COUNT - 1; p > PR_CLIP; p--) if (pr[p].on) { *which = p; return &pr[p]; }
     return NULL;
 }
 
@@ -930,7 +981,7 @@ static void draw_hud(int sw, int sh, double now, float fps)
         snprintf(b, sizeof(b), "%3.0f%%", p->amt * 100); x += T(x, y, 18, C_TEXT, b) + 26;
         proc_xtext(sel, p, bx, sizeof(bx)); proc_ytext(sel, p, by, sizeof(by));
         snprintf(b, sizeof(b), "%s %s", proc_xname(sel, p), bx); x += T(x, y, 18, C_TEXT, b) + 22;
-        snprintf(b, sizeof(b), "%s %s", proc_yname(sel, p), by); x += T(x, y, 18, C_TEXT, b) + 22;
+        if (strcmp(proc_yname(sel, p), "-")) { snprintf(b, sizeof(b), "%s %s", proc_yname(sel, p), by); x += T(x, y, 18, C_TEXT, b) + 22; }
         if (strcmp(d->posname, "-")) { snprintf(b, sizeof(b), "%s %+.1f %+.1f", d->posname, p->px, p->py); T(x, y, 18, C_DIM, b); }
 
         /* the right stick's two settings as a dot */
@@ -940,7 +991,7 @@ static void draw_hud(int sw, int sh, double now, float fps)
         R(bxp + 36.5f, byp, 1, 74, C_LINE); R(bxp, byp + 36.5f, 74, 1, C_LINE);
         R(bxp + 5 + p->x * 64 - 5, byp + 5 + (1 - p->y) * 64 - 5, 10, 10, C_AMBER);
 
-        T(16, 768 - 30, 13, 0xa3a19aff, "A on/off  B reset  X freeze (hold: looks)  Y nudge  UP/DN mode  L1/R1 clip  START rec (hold: CLIPS)  SELECT hide (hold: settings)  L2+R2 quit");
+        T(16, 768 - 30, 14, 0xa3a19aff, "A on  B reset  X freeze/LOOKS  Y nudge/UNDO  UP/DN mode  L1/R1 clip  START rec/CLIPS  SELECT hide/SETTINGS  L2+R2 QUIT (CAPS=hold)");
 
         if (menu_open) {
             float mx = W - 470, my = 60, mw = 454, mh = y0 - 74;
@@ -1077,6 +1128,7 @@ int main(int argc, char **argv)
     load_config();
     looks_load(LOOKS_FILE);
     for (int i = 0; i < PR_COUNT; i++) proc_default(i, &pr[i]);
+    memcpy(settled, pr, sizeof(pr));
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK) != 0) {
         nlog("SDL_Init failed: %s", SDL_GetError());
@@ -1250,10 +1302,14 @@ int main(int argc, char **argv)
             if (now - last_step > .002) fps += ((float)(1.0 / (now - last_step)) - fps) * .08f;
             last_step = now;
             step_at = (now - step_at > .1 ? now : step_at) + 1.0 / FPS;
-            if (!frozen) clip_t += sdt;
+            /* CLIP: how fast, and which way */
+            const Proc *cp = engine_now(PR_CLIP);
+            double speed = pr[PR_CLIP].on ? clip_speed(cp) : 1;
+            if (vid) video_play(vid, pr[PR_CLIP].on ? (int)pr[PR_CLIP].v[0] : 0, speed);
+            if (!frozen) clip_t += sdt * speed;
             if (vid) {
                 const uint8_t *px;
-                if (video_frame(vid, clip_t, rec ? 1000 : 0, &px) && px) engine_source_rgba(px);
+                if (video_frame(vid, clip_t, rec ? 2500 : 0, &px) && px) engine_source_rgba(px);
                 /* too heavy for the Brick? Then the clip's clock waits for the picture: while
                  * recording always (no skips), live once it's clearly behind (it plays slower) */
                 double lag = video_lag(vid, clip_t);

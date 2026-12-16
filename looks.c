@@ -33,11 +33,16 @@ static void l_rings(Proc *p) { Proc *q = on(p, PR_PAT, .35f, .5f, .8f); q->v[0] 
 static void l_chain(Proc *p) { Proc *q = on(p, PR_PAT, .3f, .3f, 1); q->v[0] = 6; q->v[1] = 1; q->v[3] = 2; wob(p, PR_PAT, 2, 0, 2, 0);
     q = on(p, PR_BEND, .4f, .3f, 1); q->v[0] = 2; q->v[1] = 1; wob(p, PR_BEND, 2, 0, 0, 1); on(p, PR_COLOR, .2f, .6f, 1); wob(p, PR_COLOR, 1, 0, 0, 1); }
 
+static void l_tape(Proc *p) { Proc *q = on(p, PR_CLIP, .42f, .5f, 1); q->v[0] = 0; wob(p, PR_CLIP, 2, 3, 0, 0);
+    q = on(p, PR_COLOR, .02f, .45f, .6f); q->v[0] = 4; wob(p, PR_COLOR, 2, 3, 1, 1); q = on(p, PR_FEED, .5f, .5f, .6f); q->v[0] = 0; }
+static void l_rewind(Proc *p) { Proc *q = on(p, PR_CLIP, .33f, .5f, 1); q->v[0] = 1; q = on(p, PR_FEED, .5f, .62f, .85f); q->v[0] = 0; q->v[2] = 1; q->v[3] = 1; }
+
 static const struct { const char *name; void (*set)(Proc *); } BUILT[] = {
     { "CLEAN SLATE", l_clean }, { "TUNNEL BLOOM", l_tunnel }, { "SLIT GLASS", l_slit }, { "TIME RIPPLE", l_ripple },
     { "GREEN LINES", l_lines }, { "PETALS", l_petals }, { "SLOW MELT", l_melt }, { "RUNNING INKS", l_inks },
     { "SORT STREAKS", l_streaks }, { "COLOR DRAG", l_drag }, { "DUOTONE DOTS", l_dots }, { "ECHO TRAILS", l_echo },
     { "RING WASH", l_rings }, { "CHAIN DRIFT", l_chain },
+    { "WORN TAPE", l_tape }, { "SLOW REWIND", l_rewind },
 };
 #define NBUILT ((int)(sizeof(BUILT) / sizeof(BUILT[0])))
 

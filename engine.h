@@ -3,6 +3,7 @@
  *   source (clip frame) --> history (the last few seconds, kept on the GPU)
  *        |
  *        v
+ *   CLIP     how the clip plays: speed, reverse, bounce (done by main.c and video.c)
  *   TIME     each part of the picture comes from a different moment
  *   PATTERN  waves, shapes or noise: mixed in, bending the picture, or a matte for KEY
  *   GEO      zoom, turn, pan, tile, pixelate
@@ -23,7 +24,7 @@
 #include "glmini.h"
 
 /* in chain order: the screen shows them in this order too */
-enum { PR_TIME, PR_PAT, PR_GEO, PR_MIR, PR_BEND, PR_KEY, PR_GLT, PR_FEED, PR_SCAN, PR_COLOR, PR_COUNT };
+enum { PR_CLIP, PR_TIME, PR_PAT, PR_GEO, PR_MIR, PR_BEND, PR_KEY, PR_GLT, PR_FEED, PR_SCAN, PR_COLOR, PR_COUNT };
 
 #define MAX_ROWS 8
 enum { ROW_CHOICE, ROW_LEVEL };
@@ -76,6 +77,8 @@ void engine_source_pattern(float t);              /* no clip: a test picture */
 void engine_source_b_rgba(const uint8_t *rgba);   /* a new frame of clip B (for KEY) */
 void engine_source_b_none(void);                  /* no clip B: KEY uses an echo instead */
 void engine_step(const Proc pr[PR_COUNT], float t, float dt, int flash_limit, int freeze_history);
+const Proc *engine_now(int p);                    /* a process as it was last used, with its wobble */
+float clip_speed(const Proc *p);                  /* CLIP: 0.125 .. 2 */
 GLuint engine_output(void);
 void engine_read(uint8_t *rgba);                  /* the output, top row first */
 void engine_blit(GLuint tex, int sw, int sh);     /* draw a texture over the whole screen */

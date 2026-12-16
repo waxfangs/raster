@@ -17,6 +17,11 @@
 #define STEP (1.0 / 30)          /* RASTER shows 30 pictures a second: more than that is dropped early */
 enum { FREE, QUEUED, SHOWN };
 
+/* reverse: a stretch of the clip is decoded forwards into small frames, then shown from its
+ * end, while the stretch before it is being decoded */
+#define REV_N 90
+typedef struct { AVFrame *f[REV_N]; double src[REV_N], off; int n; } Chunk;
+
 struct Video {
     AVFormatContext *fmt;
     AVCodecContext *dec;
@@ -38,6 +43,12 @@ struct Video {
     int frames_this_loop;
     double due;                       /* when the next picture is wanted (thins 50/60/240 fps clips) */
     double want, last_conv;           /* the clip time on screen now, and when a picture was last made */
+    double step;                      /* the time between pictures worth making */
+    int mode, turn, dirn;             /* what's asked for; a change is waiting; which way it goes now */
+    double src[NSLOT], skip_to;
+    Chunk ch[2], *cur, *next;
+    struct SwsContext *small_sws;
+    int small_fmt, small_w, small_h;
     int live;                         /* not recording: pictures may be skipped to keep up */
     /* speed */
     double busy;
@@ -65,15 +76,13 @@ static int get_rotation(AVStream *st)
     return r;
 }
 
-/* scale + crop to fill W x H (as it will be shown, after rotating), into dst */
-static int convert(Video *v, AVFrame *f, uint8_t *dst)
+/* the part of the source with the right shape, from the middle: its size, and where each plane starts */
+static int crop(Video *v, AVFrame *f, int *cw_, int *ch_, const uint8_t *src[4])
 {
     const AVPixFmtDescriptor *desc = av_pix_fmt_desc_get(f->format);
     if (!desc) return 0;
     int sideways = v->rot == 90 || v->rot == 270;
     int ow = sideways ? v->H : v->W, oh = sideways ? v->W : v->H;   /* size before rotating */
-
-    /* the part of the source with the right shape, from the middle */
     int cw = f->width, ch = f->height, cx = 0, cy = 0;
     if (!(desc->flags & AV_PIX_FMT_FLAG_PAL)) {
         if ((long long)f->width * oh > (long long)f->height * ow) cw = (int)((long long)f->height * ow / oh);
@@ -84,17 +93,6 @@ static int convert(Video *v, AVFrame *f, uint8_t *dst)
         cx = ((f->width - cw) / 2) & ~3;
         cy = ((f->height - ch) / 2) & ~3;
     }
-    if (!v->sws || v->sws_fmt != f->format || v->sws_w != cw || v->sws_h != ch) {
-        sws_freeContext(v->sws);
-        v->sws = sws_getContext(cw, ch, f->format, ow, oh, AV_PIX_FMT_RGBA, SWS_BILINEAR, NULL, NULL, NULL);
-        if (!v->sws) return 0;
-        v->sws_fmt = f->format; v->sws_w = cw; v->sws_h = ch;
-        int full = f->color_range == AVCOL_RANGE_JPEG ||
-                   f->format == AV_PIX_FMT_YUVJ420P || f->format == AV_PIX_FMT_YUVJ422P || f->format == AV_PIX_FMT_YUVJ444P;
-        int cs = f->colorspace == AVCOL_SPC_BT709 || (f->colorspace == AVCOL_SPC_UNSPECIFIED && f->height >= 720) ? SWS_CS_ITU709 : SWS_CS_DEFAULT;
-        sws_setColorspaceDetails(v->sws, sws_getCoefficients(cs), full, sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
-    }
-    const uint8_t *src[4] = { 0 };
     int step[4] = { 0 };
     av_image_fill_max_pixsteps(step, NULL, desc);
     for (int p = 0; p < 4 && f->data[p]; p++) {
@@ -104,6 +102,57 @@ static int convert(Video *v, AVFrame *f, uint8_t *dst)
         int sx = chroma ? desc->log2_chroma_w : 0, sy = chroma ? desc->log2_chroma_h : 0;
         src[p] = (desc->flags & AV_PIX_FMT_FLAG_PAL) && p == 1 ? f->data[p] :
                  f->data[p] + (size_t)(cy >> sy) * f->linesize[p] + (size_t)(cx >> sx) * step[p];
+    }
+    *cw_ = cw; *ch_ = ch;
+    return 1;
+}
+
+static int is_full(AVFrame *f)
+{
+    return f->color_range == AVCOL_RANGE_JPEG ||
+           f->format == AV_PIX_FMT_YUVJ420P || f->format == AV_PIX_FMT_YUVJ422P || f->format == AV_PIX_FMT_YUVJ444P;
+}
+static int is_709(AVFrame *f) { return f->colorspace == AVCOL_SPC_BT709 || (f->colorspace == AVCOL_SPC_UNSPECIFIED && f->height >= 720); }
+
+/* a small copy (YUV, before rotating) to keep for playing backwards: a third of the memory of RGBA */
+static AVFrame *shrink(Video *v, AVFrame *f)
+{
+    int cw, ch, sideways = v->rot == 90 || v->rot == 270;
+    const uint8_t *src[4] = { 0 };
+    if (!crop(v, f, &cw, &ch, src)) return NULL;
+    AVFrame *o = av_frame_alloc();
+    if (!o) return NULL;
+    o->format = AV_PIX_FMT_YUV420P;
+    o->width = sideways ? v->H : v->W; o->height = sideways ? v->W : v->H;
+    if (av_frame_get_buffer(o, 0) < 0) { av_frame_free(&o); return NULL; }
+    int cs = is_709(f) ? SWS_CS_ITU709 : SWS_CS_DEFAULT;
+    if (!v->small_sws || v->small_fmt != f->format || v->small_w != cw || v->small_h != ch) {
+        sws_freeContext(v->small_sws);
+        v->small_sws = sws_getContext(cw, ch, f->format, o->width, o->height, AV_PIX_FMT_YUV420P, SWS_BILINEAR, NULL, NULL, NULL);
+        if (!v->small_sws) { av_frame_free(&o); return NULL; }
+        v->small_fmt = f->format; v->small_w = cw; v->small_h = ch;
+        sws_setColorspaceDetails(v->small_sws, sws_getCoefficients(cs), is_full(f), sws_getCoefficients(cs), 0, 0, 1 << 16, 1 << 16);
+    }
+    sws_scale(v->small_sws, src, f->linesize, 0, ch, o->data, o->linesize);
+    o->colorspace = cs == SWS_CS_ITU709 ? AVCOL_SPC_BT709 : AVCOL_SPC_SMPTE170M;
+    o->color_range = AVCOL_RANGE_MPEG;
+    return o;
+}
+
+/* scale + crop to fill W x H (as it will be shown, after rotating), into dst */
+static int convert(Video *v, AVFrame *f, uint8_t *dst)
+{
+    int sideways = v->rot == 90 || v->rot == 270, cw, ch;
+    int ow = sideways ? v->H : v->W, oh = sideways ? v->W : v->H;
+    const uint8_t *src[4] = { 0 };
+    if (!crop(v, f, &cw, &ch, src)) return 0;
+    if (!v->sws || v->sws_fmt != f->format || v->sws_w != cw || v->sws_h != ch) {
+        sws_freeContext(v->sws);
+        v->sws = sws_getContext(cw, ch, f->format, ow, oh, AV_PIX_FMT_RGBA, SWS_BILINEAR, NULL, NULL, NULL);
+        if (!v->sws) return 0;
+        v->sws_fmt = f->format; v->sws_w = cw; v->sws_h = ch;
+        int cs = is_709(f) ? SWS_CS_ITU709 : SWS_CS_DEFAULT;
+        sws_setColorspaceDetails(v->sws, sws_getCoefficients(cs), is_full(f), sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
     }
     uint8_t *out = v->rot ? v->tmp : dst;
     int ols = ow * 4;
@@ -138,8 +187,10 @@ static void emit(Video *v, AVFrame *f, double t_start)
     if (v->frames_this_loop > 0 && t < v->last_t - 0.5) t = v->last_t + v->frame_dur;   /* timestamps that jump back */
     v->last_t = t;
     v->frames_this_loop++;
+    if (t - v->loop_off < v->skip_to - .002) return;         /* on the way to where it should start */
+    double step = v->step;
     if (t + .004 < v->due) return;
-    v->due = t - v->due > STEP ? t + STEP : v->due + STEP;
+    v->due = t - v->due > step ? t + step : v->due + step;
 
     pthread_mutex_lock(&v->mu);
     if (v->live && v->want - t > .1 && now_s() - v->last_conv < .15) {   /* late: don't spend time on it */
@@ -149,13 +200,13 @@ static void emit(Video *v, AVFrame *f, double t_start)
     }
     v->busy += now_s() - t_start;
     int s = -1;
-    while (!v->quit) {
+    while (!v->quit && !v->turn) {
         for (int i = 0; i < NSLOT && s < 0; i++) if (v->state[i] == FREE) s = i;
         if (s >= 0) break;
         pthread_cond_wait(&v->cv, &v->mu);
     }
     pthread_mutex_unlock(&v->mu);
-    if (v->quit) return;
+    if (v->quit || s < 0) return;
     double c0 = now_s();
     if (!convert(v, f, v->slot[s])) return;
     pthread_mutex_lock(&v->mu);
@@ -163,10 +214,153 @@ static void emit(Video *v, AVFrame *f, double t_start)
     v->busy += v->last_conv - c0;
     v->decoded++;
     v->pts[s] = t;
+    v->src[s] = t - v->loop_off;
     v->seq[s] = v->next_seq++;
     v->state[s] = QUEUED;
     pthread_cond_broadcast(&v->cv);
     pthread_mutex_unlock(&v->mu);
+}
+
+static double length(Video *v) { return v->first_loop_len > 0 ? v->first_loop_len : v->fmt->duration > 0 ? v->fmt->duration / (double)AV_TIME_BASE : 0; }
+
+static void seek_to(Video *v, double src)
+{
+    int64_t st0 = v->first_pts != AV_NOPTS_VALUE ? v->first_pts : v->st->start_time != AV_NOPTS_VALUE ? v->st->start_time : 0;
+    if (v->first_pts == AV_NOPTS_VALUE) v->first_pts = st0;
+    if (src < 0) src = 0;
+    if (av_seek_frame(v->fmt, v->si, st0 + (int64_t)(src / av_q2d(v->st->time_base)), AVSEEK_FLAG_BACKWARD) < 0)
+        av_seek_frame(v->fmt, v->si, 0, AVSEEK_FLAG_BACKWARD);
+    avcodec_flush_buffers(v->dec);
+}
+
+static void chunk_clear(Chunk *c) { while (c->n > 0) av_frame_free(&c->f[--c->n]); }
+
+/* hands pictures from the current stretch to the screen, last one first */
+static void feed(Video *v, int wait)
+{
+    Chunk *c = v->cur;
+    while (c->n > 0) {
+        double t = c->off - c->src[c->n - 1];
+        int s = -1;
+        pthread_mutex_lock(&v->mu);
+        while (!v->quit && !v->turn) {
+            for (int i = 0; i < NSLOT && s < 0; i++) if (v->state[i] == FREE) s = i;
+            if (s >= 0 || !wait) break;
+            pthread_cond_wait(&v->cv, &v->mu);
+        }
+        int late = v->live && v->want - t > .1 && now_s() - v->last_conv < .15;
+        pthread_mutex_unlock(&v->mu);
+        if (s < 0) return;
+        double c0 = now_s();
+        int ok = !late && convert(v, c->f[c->n - 1], v->slot[s]);
+        pthread_mutex_lock(&v->mu);
+        if (ok) {
+            v->last_conv = now_s();
+            v->busy += v->last_conv - c0;
+            v->pts[s] = t;
+            v->src[s] = c->src[c->n - 1];
+            v->seq[s] = v->next_seq++;
+            v->state[s] = QUEUED;
+            pthread_cond_broadcast(&v->cv);
+        }
+        pthread_mutex_unlock(&v->mu);
+        av_frame_free(&c->f[--c->n]);
+    }
+}
+
+/* decodes from a to b (seconds in the file) into c, feeding the screen in between */
+static void fill(Video *v, Chunk *c, double a, double b)
+{
+    AVPacket *pkt = av_packet_alloc();
+    AVFrame *f = av_frame_alloc();
+    double tb = av_q2d(v->st->time_base), due = -1e9, step = v->step;
+    int done = !pkt || !f, end = 0;
+    seek_to(v, a);
+    while (!done && !v->quit && !v->turn) {
+        if (!end) {
+            if (av_read_frame(v->fmt, pkt) < 0) { end = 1; avcodec_send_packet(v->dec, NULL); }
+            else {
+                if (pkt->stream_index == v->si) {
+                    int64_t p = pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts;
+                    v->dec->skip_frame = p != AV_NOPTS_VALUE && (p - v->first_pts) * tb < a - .3 ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
+                    avcodec_send_packet(v->dec, pkt);
+                }
+                av_packet_unref(pkt);
+            }
+        }
+        double t0 = now_s();
+        int got = 0;
+        while (avcodec_receive_frame(v->dec, f) >= 0) {
+            got = 1;
+            double src = f->best_effort_timestamp == AV_NOPTS_VALUE ? -1 : (f->best_effort_timestamp - v->first_pts) * tb;
+            if (src >= b - .001) done = 1;
+            else if (src >= a - .001 && src + .004 >= due && c->n < REV_N) {
+                due = src - due > step ? src + step : due + step;
+                AVFrame *o = shrink(v, f);
+                if (o) { c->f[c->n] = o; c->src[c->n++] = src; }
+                pthread_mutex_lock(&v->mu);
+                v->decoded++;
+                pthread_mutex_unlock(&v->mu);
+            }
+            av_frame_unref(f);
+            feed(v, 0);
+            if (done) break;
+        }
+        pthread_mutex_lock(&v->mu);
+        v->busy += now_s() - t0;
+        pthread_mutex_unlock(&v->mu);
+        feed(v, 0);
+        if (end && !got) done = 1;
+    }
+    av_packet_free(&pkt);
+    av_frame_free(&f);
+}
+
+/* starts going forwards from a place in the file, at clip time t */
+static void go_forward(Video *v, double src, double t)
+{
+    seek_to(v, src);
+    v->dirn = 1;
+    v->skip_to = src > .01 ? src : -1;
+    v->loop_off = t - src;
+    v->last_t = t - v->frame_dur;
+    v->frames_this_loop = 0;
+    v->due = -1e9;
+    sws_freeContext(v->sws);
+    v->sws = NULL;
+}
+
+/* plays backwards until told otherwise (or, bouncing, until the start) */
+static void play_reverse(Video *v, double from, double off)
+{
+    double b = from;
+    int want = 12, got_any = 0, empty = 0;
+    sws_freeContext(v->sws);
+    v->sws = NULL;
+    chunk_clear(v->cur); chunk_clear(v->next);
+    while (!v->quit && !v->turn) {
+        double a = b - want * v->step;          /* short at first, so it answers quickly */
+        if (a < .02) a = 0;
+        want = want * 2 > REV_N - 2 ? REV_N - 2 : want * 2;
+        v->next->off = off;
+        fill(v, v->next, a, b);
+        if (v->next->n) got_any = 1; else off -= b - a;       /* nothing there (a cut-off file): don't wait for it */
+        feed(v, 1);
+        if (v->quit || v->turn) break;
+        Chunk *c = v->cur; v->cur = v->next; v->next = c;
+        b = a;
+        if (b > 0) continue;
+        if (v->mode == 2) {
+            feed(v, 1);
+            if (!v->quit && !v->turn) go_forward(v, 0, off + v->frame_dur);
+            break;
+        }
+        if (!got_any && ++empty > 1) { v->failed = 1; break; }
+        b = length(v) + v->frame_dur * .5;      /* round again, from the end */
+        off += length(v);
+        got_any = 0;
+    }
+    chunk_clear(v->cur); chunk_clear(v->next);
 }
 
 static void *run(void *arg)
@@ -175,18 +369,47 @@ static void *run(void *arg)
     AVPacket *pkt = av_packet_alloc();
     AVFrame *f = av_frame_alloc();
     int empty_loops = 0;
-    while (!v->quit) {
+    double rev_from = 0, rev_off = 0;
+    v->dirn = 1;
+    while (!v->quit && !v->failed) {
+        pthread_mutex_lock(&v->mu);
+        int turn = v->turn, mode = v->mode, was = v->dirn;
+        double pos = v->shown >= 0 ? v->src[v->shown] : 0, at = v->want;
+        if (turn) {
+            v->turn = 0;
+            int dir = length(v) <= 0 ? 1 : mode == 1 ? -1 : mode == 0 ? 1 : was;
+            if (dir == was && dir > 0) turn = 0;               /* already going that way */
+            else {
+                v->dirn = dir;
+                for (int i = 0; i < NSLOT; i++) if (v->state[i] == QUEUED) v->state[i] = FREE;
+            }
+        }
+        pthread_mutex_unlock(&v->mu);
+        if (turn) {
+            if (v->dirn > 0) go_forward(v, pos, at);
+            else { rev_from = pos; rev_off = at + pos; }
+        }
+        if (v->dirn < 0) { play_reverse(v, rev_from, rev_off); continue; }
+
         double t0 = now_s();
         int r = av_read_frame(v->fmt, pkt);
         if (r < 0) {
             avcodec_send_packet(v->dec, NULL);
-            while (!v->quit && avcodec_receive_frame(v->dec, f) >= 0) { emit(v, f, t0); av_frame_unref(f); t0 = now_s(); }
+            while (!v->quit && !v->turn && avcodec_receive_frame(v->dec, f) >= 0) { emit(v, f, t0); av_frame_unref(f); t0 = now_s(); }
+            if (v->turn) { avcodec_flush_buffers(v->dec); if (v->mode == 2) v->turn = 0; else continue; }
             if (v->frames_this_loop == 0) {
                 if (++empty_loops > 2) { v->failed = 1; break; }
             } else empty_loops = 0;
-            /* round again: the next loop's times carry on from the end of this one */
             double len = v->last_t - v->loop_off + v->frame_dur;
-            if (v->first_loop_len <= 0 && len > 0) v->first_loop_len = len;
+            if (v->first_loop_len <= 0 && len > 0 && v->frames_this_loop > 0) v->first_loop_len = len;
+            v->skip_to = -1;
+            if (v->mode == 2 && length(v) > 0 && v->frames_this_loop > 0) {      /* bounce: turn round at the end */
+                v->dirn = -1;
+                rev_from = length(v) - v->frame_dur * .5;
+                rev_off = v->loop_off + 2 * length(v) - v->frame_dur;
+                continue;
+            }
+            /* round again: the next loop's times carry on from the end of this one */
             v->loop_off += v->first_loop_len > 0 ? v->first_loop_len : 1.0;
             v->last_t = v->loop_off - v->frame_dur;
             v->frames_this_loop = 0;
@@ -195,11 +418,11 @@ static void *run(void *arg)
             continue;
         }
         pthread_mutex_lock(&v->mu);
-        int behind = v->live && v->want - v->last_t > .2;
+        int behind = (v->live && v->want - v->last_t > .2) || v->last_t - v->loop_off < v->skip_to - .4;
         pthread_mutex_unlock(&v->mu);
         v->dec->skip_frame = behind ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
         if (pkt->stream_index == v->si && avcodec_send_packet(v->dec, pkt) >= 0) {
-            while (!v->quit && avcodec_receive_frame(v->dec, f) >= 0) { emit(v, f, t0); av_frame_unref(f); t0 = now_s(); }
+            while (!v->quit && !v->turn && avcodec_receive_frame(v->dec, f) >= 0) { emit(v, f, t0); av_frame_unref(f); t0 = now_s(); }
         }
         av_packet_unref(pkt);
     }
@@ -209,6 +432,22 @@ static void *run(void *arg)
     pthread_cond_broadcast(&v->cv);
     pthread_mutex_unlock(&v->mu);
     return NULL;
+}
+
+void video_play(Video *v, int mode, double speed)
+{
+    pthread_mutex_lock(&v->mu);
+    v->step = STEP * (speed < .1 ? .1 : speed > 2 ? 2 : speed);
+    if (mode != v->mode) { v->mode = mode; v->turn = 1; pthread_cond_broadcast(&v->cv); }
+    pthread_mutex_unlock(&v->mu);
+}
+
+double video_pos(Video *v)
+{
+    pthread_mutex_lock(&v->mu);
+    double p = v->shown >= 0 ? v->src[v->shown] : 0;
+    pthread_mutex_unlock(&v->mu);
+    return p;
 }
 
 int video_probe(const char *path, VideoInfo *o)
@@ -262,6 +501,9 @@ Video *video_open(const char *path, int w, int h, int from_half, char *why, int 
     v->last_t = -v->frame_dur;
     v->due = -1e9;
     v->live = 1;
+    v->step = STEP;
+    v->skip_to = -1;
+    v->cur = &v->ch[0]; v->next = &v->ch[1];
     for (int i = 0; i < NSLOT; i++) if (!(v->slot[i] = malloc((size_t)w * h * 4))) goto nomem;
     if (!(v->tmp = malloc((size_t)w * h * 4))) goto nomem;
     double dur = v->fmt->duration > 0 ? v->fmt->duration / (double)AV_TIME_BASE : 0;
@@ -330,7 +572,7 @@ double video_lag(Video *v, double t)
     if (!v->failed) {
         int later = 0;
         for (int i = 0; i < NSLOT; i++) if (v->state[i] == QUEUED && v->pts[i] > t) later = 1;
-        double d = v->frame_dur > STEP ? v->frame_dur : STEP;
+        double d = v->frame_dur > v->step ? v->frame_dur : v->step;
         if (!later) lag = v->shown >= 0 ? t - v->pts[v->shown] - d : t;
         if (lag < 0) lag = 0;
     }
@@ -364,6 +606,8 @@ void video_close(Video *v)
         pthread_cond_destroy(&v->cv);
     }
     sws_freeContext(v->sws);
+    sws_freeContext(v->small_sws);
+    chunk_clear(&v->ch[0]); chunk_clear(&v->ch[1]);
     avcodec_free_context(&v->dec);
     avformat_close_input(&v->fmt);
     for (int i = 0; i < NSLOT; i++) free(v->slot[i]);

@@ -19,6 +19,12 @@ Video *video_open(const char *path, int w, int h, int from_half, char *why, int 
  * (recording, so no frame is skipped). Returns 1 and sets *rgba when the frame
  * changed since the last call. *rgba stays valid until the next call. */
 int video_frame(Video *v, double t, int wait_ms, const uint8_t **rgba);
+/* how it plays: 0 forward, 1 reverse, 2 bounce (there and back). Clip time t always counts up,
+ * whichever way the picture goes; the caller moves t faster or slower, and says how fast
+ * here so the right number of pictures is made (slow motion uses every one a 60 or 240 fps
+ * clip has). */
+void video_play(Video *v, int mode, double speed);
+double video_pos(Video *v);                        /* where in the file the shown picture is, in seconds */
 /* how many seconds the picture is behind clip time t because decoding is too slow (0 = keeping up) */
 double video_lag(Video *v, double t);
 int video_failed(Video *v);                        /* 1: the file is damaged, nothing more will come */

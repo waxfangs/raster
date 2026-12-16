@@ -14,6 +14,9 @@
 #define SPIN_ROW { "SPIN", ROW_CHOICE, 4, { "STILL", "SLOW", "MEDIUM", "FAST" } }
 
 const ProcDef PROC_DEF[PR_COUNT] = {
+    { "CLP", "CLIP", "SPEED", "-", "-", 5, {
+        { "PLAY", ROW_CHOICE, 3, { "FORWARD", "REVERSE", "BOUNCE" } },
+        WOBBLE_ROWS } },
     { "TIM", "TIME", "SPAN", "BANDS", "OFFSET", 6, {
         { "SHAPE", ROW_CHOICE, 6, { "SWEEP X", "SWEEP Y", "RADIAL", "BRIGHT", "DARK", "WAVES" } },
         { "BLEND", ROW_CHOICE, 2, { "SMOOTH", "STEPPED" } },
@@ -75,6 +78,7 @@ void proc_default(int p, Proc *o)
     memset(o, 0, sizeof(*o));
     o->amt = 1.f;
     switch (p) {
+    case PR_CLIP:  o->x = .5f;  o->y = .5f;  break;
     case PR_TIME:  o->x = .5f;  o->y = 0.f;  break;
     case PR_PAT:   o->x = .3f;  o->y = .2f;  o->amt = .5f; o->v[3] = 1; break;
     case PR_GEO:   o->x = .5f;  o->y = .5f;  break;
@@ -102,6 +106,14 @@ static int   dither_levels(float x) { return 2 + (int)(x * 6.99f); }
 static int   dither_pixel(float y) { return 1 + (int)(y * 7.99f); }
 static float glt_rate(float y) { return 1.f + y * y * 29.f; }                                      /* new blocks a second */
 
+/* the middle is normal speed; left goes down to an eighth, right up to double */
+float clip_speed(const Proc *p)
+{
+    float x = (p->x - .5f) * 2.f;
+    if (fabsf(x) < .04f) x = 0;
+    return powf(x < 0 ? 8.f : 2.f, x * p->amt);
+}
+
 const char *proc_xname(int p, const Proc *pr)
 {
     if (p == PR_GLT) {
@@ -123,6 +135,7 @@ const char *proc_yname(int p, const Proc *pr)
 void proc_xtext(int p, const Proc *pr, char *b, int n)
 {
     switch (p) {
+    case PR_CLIP:  snprintf(b, n, "%.2fx", clip_speed(pr)); break;
     case PR_FEED:  snprintf(b, n, "%+.2f deg", feed_rot(pr->x) * 57.2958f); break;
     case PR_GEO:   snprintf(b, n, "%+.0f deg", geo_rot(pr->x) * 57.2958f); break;
     case PR_MIR:   snprintf(b, n, "%.0f deg", pr->x * 180); break;
@@ -842,13 +855,17 @@ static void move_settings(const Proc in[PR_COUNT], Proc out[PR_COUNT], float dt)
 static const float SPIN[4] = { 0, .15f, .6f, 2.f };    /* radians a second */
 static const float MOTION[4] = { 0, .3f, 1.f, 3.f };
 
+static Proc now_pr[PR_COUNT];
+const Proc *engine_now(int p) { return &now_pr[p]; }
+
 void engine_step(const Proc set[PR_COUNT], float t, float dt, int flash_limit, int freeze_history)
 {
     Proc pr[PR_COUNT];
     float wx[PR_COUNT];
     int any = 0;
     move_settings(set, pr, dt);
-    for (int p = 0; p < PR_COUNT; p++) { wx[p] = pr[p].x; any |= pr[p].on; }
+    for (int p = 0; p < PR_COUNT; p++) { wx[p] = pr[p].x; if (p != PR_CLIP) any |= pr[p].on; }
+    memcpy(now_pr, pr, sizeof(now_pr));
     frame_no++;
 
     /* keep the newest source frame in the history */
