@@ -26,7 +26,7 @@
 #include "log.h"
 #include "looks.h"
 
-#define VERSION "0.5.3"
+#define VERSION "0.6.0"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30
@@ -63,7 +63,7 @@ static double clock_now(void) { return (double)(SDL_GetPerformanceCounter() - pe
 static Proc pr[PR_COUNT];
 static int sel = PR_FEED, menu_open, menu_row, hud_on = 1, frozen;
 static int touched = PR_FEED;                 /* the process changed last (for the hints) */
-static int start_used = 1, looks_open, look_row = MY_LOOKS, look_ask = -1, x_used, y_used = 1;
+static int start_used = 1, looks_open, look_row = 0, look_ask = -1, x_used, y_used = 1;
 #define LOOKS_FILE "looks.cfg"
 static char hint[128];                        /* why the picture is black or stuck */
 static char toast[128];
@@ -636,22 +636,32 @@ static void press(int b)
         switch (b) {
         case B_UP: look_row = (look_row + n - 1) % n; return;
         case B_DOWN: look_row = (look_row + 1) % n; return;
-        case B_LEFT: look_row = 0; return;
-        case B_RIGHT: look_row = MY_LOOKS; return;
+        case B_LEFT: look_row = (look_row + n - 10) % n; return;
+        case B_RIGHT: look_row = (look_row + 10) % n; return;
+        case B_L1: look_row = 0; return;
+        case B_R1: { int e = 0; while (e < n && looks_used(e)) e++; look_row = e < n ? e : n - 1; return; }   /* the first empty place */
         case B_A:
             if (looks_used(look_row)) {
                 Proc clip_now = pr[PR_CLIP];
+                int orig = looks_is_factory(look_row);
                 looks_get(look_row, pr);
                 /* trying looks on a slow or backwards clip: it stays that way, unless the look has its own */
-                if (look_row > MY_LOOKS && !pr[PR_CLIP].on) pr[PR_CLIP] = clip_now;
+                if (orig && !pr[PR_CLIP].on) pr[PR_CLIP] = clip_now;
                 say("%s", looks_name(look_row)); hint[0] = 0; nlog("look: %s", looks_name(look_row));
             }
             else say("Empty: press Y to save this look here");
             return;
         case B_Y:
-            if (look_row >= MY_LOOKS) { say("Save in one of the MINE places (LEFT)"); return; }
-            if (looks_used(look_row) && ask != look_row) { look_ask = look_row; say("Press Y again to replace MINE %d", look_row + 1); return; }
-            if (looks_save(look_row, pr, LOOKS_FILE)) say("Saved as MINE %d", look_row + 1);
+            if (looks_used(look_row) && ask != look_row) { look_ask = look_row; say("Press Y again to replace look %d", look_row + 1); return; }
+            if (looks_save(look_row, pr, LOOKS_FILE)) say("Saved as look %d", look_row + 1);
+            else say("Couldn't write to the card");
+            return;
+        case B_START:
+            start_used = 1;
+            if (look_row >= LOOK_FACTORY) say("Only looks 1-%d have an original", LOOK_FACTORY);
+            else if (looks_is_factory(look_row)) say("Look %d is already the original", look_row + 1);
+            else if (ask != 1000 + look_row) { look_ask = 1000 + look_row; say("Press START again for the original of look %d", look_row + 1); }
+            else if (looks_restore(look_row, LOOKS_FILE)) say("Look %d is the original again", look_row + 1);
             else say("Couldn't write to the card");
             return;
         case B_B: looks_open = 0; return;
@@ -1180,20 +1190,24 @@ static void draw_hud(int sw, int sh, double now, float fps)
             R(mx, my, mw, mh, 0x0a0a0bf2u);
             hud_frame(mx * k, my * k, mw * k, mh * k, 1 * k, C_LINE);
             T(mx + 20, my + 14, 30, C_AMBER, "LOOKS");
-            int n = looks_count(), vis = 11, top = look_row - vis / 2;
+            int n = looks_count(), vis = (int)((mh - 120) / 36), top = look_row - vis / 2;
+            if (vis < 4) vis = 4;
             if (top > n - vis) top = n - vis;
             if (top < 0) top = 0;
+            snprintf(b, sizeof(b), "%d / %d", look_row + 1, n);
+            T(mx + mw - 110, my + 22, 18, C_DIM, b);
             for (int i = 0; i < vis && top + i < n; i++) {
                 int r = top + i, s = r == look_row;
                 float ry = my + 62 + i * 36;
                 if (s) R(mx + 8, ry - 5, mw - 24, 34, 0xffb02e24u);
-                if (r == MY_LOOKS) R(mx + 20, ry - 6, mw - 48, 1, C_LINE);
+                if (r == LOOK_FACTORY) R(mx + 20, ry - 6, mw - 48, 1, C_LINE);
                 snprintf(b, sizeof(b), "%s", looks_name(r)); fit(b, 20, mw - 56);
                 T(mx + 20, ry, 20, s ? C_AMBER : looks_used(r) ? C_TEXT : C_DIM, b);
             }
             R(mx + mw - 10, my + 58, 4, vis * 36, 0x26262aff);
             R(mx + mw - 10, my + 58 + (float)top / n * vis * 36, 4, (float)vis / n * vis * 36, C_DIM);
-            T(mx + 20, my + mh - 32, 15, 0xa3a19aff, "A use it   Y save here (MINE)   B close");
+            T(mx + 20, my + mh - 56, 15, 0xa3a19aff, "A use   Y save here   START original   B close");
+            T(mx + 20, my + mh - 32, 15, 0xa3a19aff, "LEFT/RIGHT 10 steps   L1 first   R1 first empty");
         }
     }
     int toast_up = toast[0] && (toast_stays || now < toast_until), panel = menu_open || looks_open;

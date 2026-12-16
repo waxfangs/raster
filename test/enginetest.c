@@ -149,7 +149,7 @@ int main(int argc, char **argv)
         printf("%-12s %.1f ms a frame (software)\n", LOOKS[L].name, (clock() - c0) * 1000.0 / CLOCKS_PER_SEC / n);
     }
     /* the looks that come with RASTER must never be black */
-    for (int L = MY_LOOKS; L < looks_count(); L++) {
+    for (int L = 0; L < LOOK_FACTORY; L++) {
         Proc pr[PR_COUNT];
         uint8_t s[PROBE_N], o[PROBE_N];
         long sum = 0;
@@ -158,7 +158,7 @@ int main(int argc, char **argv)
         for (int i = 0; i < n; i++) { engine_source_rgba(frames + (size_t)W * H * 4 * i); engine_step(pr, i / 30.f, 1 / 30.f, 1, 0); }
         engine_probe(s, o);
         for (int i = 0; i < PROBE_N; i++) sum += o[i];
-        char name[40]; snprintf(name, sizeof(name), "look_%02d", L - MY_LOOKS);
+        char name[40]; snprintf(name, sizeof(name), "look_%02d", L);
         save(argv[3], name, n - 1);
         printf("look %-14s brightness %ld\n", looks_name(L), sum / PROBE_N);
         if (sum < 8 * PROBE_N) { fprintf(stderr, "this look is black\n"); return 1; }

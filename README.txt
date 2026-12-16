@@ -44,9 +44,11 @@ only for the Brick's screen: recordings come out the same.
 CLIPS is the first screen, and nothing plays until you choose. Up / down picks, A opens,
   B goes back, Y makes a clip the second one (B) for KEY. From the visuals, hold START.
 
-LOOKS (hold X): whole set-ups to start from, and 12 places for your own.
-  A uses a look, Y saves what you have now into a MINE place, LEFT / RIGHT jump
-  between yours and the ones that come with RASTER. Yours are kept in looks.cfg.
+LOOKS (hold X): whole set-ups to start from. 100 places: 1-25 start as looks that come
+  with RASTER, 26-100 are empty for yours. A uses a look. Y saves what you have now into
+  the highlighted place (press twice to replace, any place, even 1-25). START puts the
+  original back in places 1-25. LEFT / RIGHT jump 10, L1 goes to the top, R1 to the first
+  empty place. Everything you save is kept in looks.cfg (older saves move to 26 onward).
 
 WOBBLE (in every process's settings) moves a setting by itself. WOBBLE MOVES picks
 which one. WOBBLE FROM picks what drives it: its own CLOCK, the CHAIN (the wobble of
