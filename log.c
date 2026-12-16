@@ -1,7 +1,6 @@
 /* RASTER - log file */
 #include <stdio.h>
 #include <stdarg.h>
-#include <unistd.h>
 #include "log.h"
 
 static FILE *lf;
@@ -18,8 +17,7 @@ void nlog(const char *fmt, ...)
         vfprintf(lf, fmt, cp);
         va_end(cp);
         fputc('\n', lf);
-        fflush(lf);
-        fsync(fileno(lf));
+        fflush(lf);          /* no fsync: waiting for the SD card here made the picture stutter */
     }
     vprintf(fmt, ap);
     putchar('\n');

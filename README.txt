@@ -1,6 +1,11 @@
-RASTER 0.2 - a video processor for the TrimUI Brick Pro (unit 1, stage 1)
+RASTER 0.3 - a video processor for the TrimUI Brick Pro (unit 1)
 
-Put videos in Apps/RASTER/clips, then open Raster from Apps.
+INSTALLING: merge the Apps folder onto the SD card. If your computer or iPad asks to
+"Replace" the Apps folder, don't: that would delete your other apps and clips. Open
+Apps on the card and copy just the RASTER folder's files in instead.
+
+Put videos in Apps/RASTER/clips, then open Raster from Apps. 720p or 1080p at 30 fps
+(H.264) works best. 4K is too big for the Brick and is refused.
 
 The picture runs through ten processes, left to right:
   TIM  TIME      each part of the picture comes from a different moment (slit-scan)
@@ -18,13 +23,23 @@ The picture runs through ten processes, left to right:
 
   D-pad left/right  choose a process        A        on / off
   D-pad up/down     change its mode         B        reset it
-  Right stick       its two main settings   X        freeze the clip
+  Right stick       its two main settings   X        freeze the clip (hold: LOOKS)
   Left stick        its position / drift    Y        nudge (small random change)
   L2 / R2           less / more             MENU     its settings (one list)
   L1 / R1           previous / next clip    SELECT   hide the screen text
   Hold SELECT       its settings (same as MENU)
   START             RESAMPLE: record what you see to clips/rs_001.mp4 (again to stop)
   Hold L2 + R2      quit (hold MENU works too, if your Brick sends MENU)
+
+LOOKS (hold X): whole set-ups to start from, and 12 places for your own.
+  A uses a look, Y saves what you have now into a MINE place, LEFT / RIGHT jump
+  between yours and the ones that come with RASTER. Yours are kept in looks.cfg.
+
+WOBBLE (in every process's settings) moves a setting by itself. WOBBLE MOVES picks
+which one. WOBBLE FROM picks what drives it: its own CLOCK, the CHAIN (the wobble of
+the process before it pushes this one around) or the PICTURE's changing brightness.
+
+If the picture goes black or stuck, a line on the screen says which process did it.
 
 Pixel sort and mosh smear are made on the graphics chip, so they are close cousins of
 the real things: sorting creeps in over a few frames, and the smear follows the motion

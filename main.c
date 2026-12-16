@@ -13,6 +13,7 @@
 #include <strings.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <SDL.h>
 #include "glmini.h"
 #include "engine.h"
@@ -20,8 +21,9 @@
 #include "video.h"
 #include "rec.h"
 #include "log.h"
+#include "looks.h"
 
-#define VERSION "0.2.0"
+#define VERSION "0.3.0"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30
@@ -57,6 +59,10 @@ static double clock_now(void) { return (double)(SDL_GetPerformanceCounter() - pe
 
 static Proc pr[PR_COUNT];
 static int sel = PR_FEED, menu_open, menu_row, hud_on = 1, frozen;
+static int touched = PR_FEED;                 /* the process changed last (for the hints) */
+static int looks_open, look_row = MY_LOOKS, look_ask = -1, x_used;
+#define LOOKS_FILE "looks.cfg"
+static char hint[128];                        /* why the picture is black or stuck */
 static char toast[128];
 static double toast_until;
 static int toast_stays;
@@ -75,7 +81,9 @@ static double rec_t0;
 /* clip B, for KEY: the next clip in the folder (or the same clip, half-way through) */
 static Video *vidb;
 static double clipb_t;
-static int vidb_failed;
+static int vidb_failed, vidb_got;
+static char clipb_name[256];
+static int slow_told;
 
 /* every button the Brick sends, written to raster-log.txt, so missing buttons can be found */
 static int input_logged;
@@ -198,9 +206,11 @@ static void open_b(void)
     if (vidb || vidb_failed || !nclips || cur_clip < 0) return;
     int k = (cur_clip + 1) % nclips;
     char path[600], why[200] = "";
+    vidb_got = 0;
     snprintf(path, sizeof(path), "%s/%s", clips_dir, clip[k]);
-    vidb = video_open(path, PW, PH, why, sizeof(why));
-    if (!vidb) { vidb_failed = 1; nlog("clip B %s: can't play: %s", clip[k], why); say("Clip B: can't play %s", clip[k]); return; }
+    vidb = video_open(path, PW, PH, k == cur_clip, why, sizeof(why));
+    if (!vidb) { vidb_failed = 1; nlog("clip B %s: can't play: %s", clip[k], why); say("Clip B can't play: %s", why); return; }
+    snprintf(clipb_name, sizeof(clipb_name), "%s", clip[k]);
     clipb_t = k == cur_clip ? video_duration(vidb) / 2 : 0;
     nlog("clip B: %s", clip[k]);
 }
@@ -210,6 +220,8 @@ static void open_clip(int i, int dir)
     if (!nclips) return;
     close_b();
     vidb_failed = 0;
+    slow_told = 0;
+    hint[0] = 0;
     for (int tries = 0; tries < nclips; tries++, i += dir) {
         int k = ((i % nclips) + nclips) % nclips;
         video_close(vid);
@@ -217,7 +229,7 @@ static void open_clip(int i, int dir)
         char path[600], why[200] = "";
         snprintf(path, sizeof(path), "%s/%s", clips_dir, clip[k]);
         double t0 = clock_now();
-        vid = video_open(path, PW, PH, why, sizeof(why));
+        vid = video_open(path, PW, PH, 0, why, sizeof(why));
         cur_clip = k;
         if (vid) {
             video_describe(vid, clip_desc, sizeof(clip_desc));
@@ -226,30 +238,46 @@ static void open_clip(int i, int dir)
             return;
         }
         nlog("clip %s: can't play: %s", clip[k], why);
-        say("Can't play %s", clip[k]);
+        say("%.24s: %s", clip[k], why);
     }
+    cur_clip = -1;                       /* none of them play: the test picture, and the reason stays up */
+    toast_stays = 1;
 }
 
 /* ---------- recording ---------- */
 
+/* room left on the card, in MB (-1: can't tell) */
+static long card_mb(void)
+{
+    struct statvfs v;
+    if (statvfs(clips_dir, &v) != 0) return -1;
+    return (long)((unsigned long long)v.f_bavail * v.f_frsize >> 20);
+}
+
 static void rec_toggle(void)
 {
     if (rec) {
-        int frames = rec_frames(rec), dropped = rec_dropped(rec);
-        int ok = rec_stop(rec);
+        int frames = 0, dropped = rec_dropped(rec);
+        int ok = rec_stop(rec, &frames);
         rec = NULL;
+        sync();                          /* make sure it's really on the card */
         nlog("recorded %s: %d frames, %d dropped, %s", rec_name, frames, dropped, ok ? "ok" : "PROBLEM");
-        say(ok ? "Saved %s, %.1f s" : "%s may be damaged", rec_name, frames / (double)FPS);
+        if (ok) say("Saved %s, %.1f s", rec_name, frames / (double)FPS);
+        else say("Card full or removed: %s stops at %.1f s", rec_name, frames / (double)FPS);
         scan_clips();
         return;
     }
     mkdir(clips_dir, 0755);
+    long mb = card_mb();
+    if (mb >= 0 && mb < 40) { say("Can't record: only %ld MB left on the card", mb); nlog("can't record: %ld MB left", mb); return; }
     char path[400];
-    for (int n = 1; n < 1000; n++) {
+    int n;
+    for (n = 1; n < 10000; n++) {
         snprintf(rec_name, sizeof(rec_name), "rs_%03d.mp4", n);
         snprintf(path, sizeof(path), "%s/%s", clips_dir, rec_name);
         if (access(path, F_OK) != 0) break;
     }
+    if (n == 10000) { say("Can't record: too many recordings in clips"); return; }
     char why[200] = "";
     rec = rec_start(path, PW, PH, FPS, why, sizeof(why));
     if (!rec) { nlog("can't record: %s", why); say("Can't record: %s", why); return; }
@@ -269,12 +297,48 @@ static void change_row(int dir)
     else *v = (float)((((int)*v + dir) % r->n + r->n) % r->n);
 }
 
+static void open_looks(void)
+{
+    looks_open = !looks_open; menu_open = 0; look_ask = -1;
+    if (looks_open) hud_on = 1;
+}
+
+static void open_menu(void)
+{
+    menu_open = !menu_open; looks_open = 0;
+    if (menu_open) hud_on = 1;           /* never a list you can't see */
+    if (menu_row >= PROC_DEF[sel].nrows) menu_row = 0;
+}
+
 static void press(int b)
 {
     if (b < 0) return;
     held[b] = 1;
     held_since[b] = clock_now();
     const ProcDef *d = &PROC_DEF[sel];
+    if (looks_open) {
+        int n = looks_count(), ask = look_ask;
+        look_ask = -1;
+        switch (b) {
+        case B_UP: look_row = (look_row + n - 1) % n; return;
+        case B_DOWN: look_row = (look_row + 1) % n; return;
+        case B_LEFT: look_row = 0; return;
+        case B_RIGHT: look_row = MY_LOOKS; return;
+        case B_A:
+            if (looks_get(look_row, pr)) { say("%s", looks_name(look_row)); hint[0] = 0; nlog("look: %s", looks_name(look_row)); }
+            else say("Empty: press Y to save this look here");
+            return;
+        case B_Y:
+            if (look_row >= MY_LOOKS) { say("Save in one of the MINE places (LEFT)"); return; }
+            if (looks_used(look_row) && ask != look_row) { look_ask = look_row; say("Press Y again to replace MINE %d", look_row + 1); return; }
+            if (looks_save(look_row, pr, LOOKS_FILE)) say("Saved as MINE %d", look_row + 1);
+            else say("Couldn't write to the card");
+            return;
+        case B_B: looks_open = 0; return;
+        case B_X: looks_open = 0; x_used = 1; return;
+        }
+    }
+    if (b == B_UP || b == B_DOWN || b == B_A || b == B_Y || (menu_open && (b == B_LEFT || b == B_RIGHT))) touched = sel;
     if (menu_open) {
         switch (b) {
         case B_UP: menu_row = (menu_row + d->nrows - 1) % d->nrows; return;
@@ -295,7 +359,7 @@ static void press(int b)
     } break;
     case B_A: pr[sel].on = !pr[sel].on; break;
     case B_B: { int on = pr[sel].on; proc_default(sel, &pr[sel]); pr[sel].on = on; say("%s reset", d->name); } break;
-    case B_X: frozen = !frozen; say(frozen ? "Frozen (the processes keep running)" : "Playing"); break;
+    case B_X: x_used = 0; break;               /* tap: freeze; hold: looks (see hands) */
     case B_Y: {                       /* a gentle nudge, never a wreck */
         Proc *p = &pr[sel];
         p->x = clampf(p->x + (frand() - .5f) * .24f, 0, 1);
@@ -315,9 +379,10 @@ static void release(int b)
 {
     if (b < 0) return;
     if (b == B_MENU && held[b]) {
-        if (clock_now() - held_since[b] < 1.2) { menu_open = !menu_open; if (menu_row >= PROC_DEF[sel].nrows) menu_row = 0; }
+        if (clock_now() - held_since[b] < 1.2) open_menu();
     }
-    if (b == B_SELECT && held[b] && !select_used) hud_on = !hud_on;
+    if (b == B_X && held[b] && !x_used) { frozen = !frozen; say(frozen ? "Frozen (the processes keep running)" : "Playing"); }
+    if (b == B_SELECT && held[b] && !select_used) { hud_on = !hud_on; if (!hud_on) menu_open = looks_open = 0; }
     if ((b == B_L2 || b == B_R2) && quit_warned) { quit_warned = 0; toast[0] = 0; }
     held[b] = 0;
 }
@@ -435,6 +500,7 @@ static void hands(float dt)
         p->px = clampf(p->px + lx * .6f * dt, -1, 1);
         p->py = clampf(p->py - ly * .6f * dt, -1, 1);
     }
+    if (rx || ry || lx || ly || held[B_L2] || held[B_R2]) touched = sel;
     if (held[B_L2]) p->amt = clampf(p->amt - .6f * dt, 0, 1);
     if (held[B_R2]) p->amt = clampf(p->amt + .6f * dt, 0, 1);
     /* menu rows repeat when held */
@@ -448,12 +514,16 @@ static void hands(float dt)
         else if (dirb == B_UP) menu_row = (menu_row + PROC_DEF[sel].nrows - 1) % PROC_DEF[sel].nrows;
         else menu_row = (menu_row + 1) % PROC_DEF[sel].nrows;
     }
+    if (looks_open && (dirb == B_UP || dirb == B_DOWN) && now - held_since[dirb] > .4 && now > next_rep) {
+        next_rep = now + .1;
+        look_row = (look_row + looks_count() + (dirb == B_UP ? -1 : 1)) % looks_count();
+    }
     if (held[B_MENU] && now - held_since[B_MENU] > 1.6) running = 0;   /* hold MENU to leave */
     if (held[B_SELECT] && !select_used && now - held_since[B_SELECT] > 1.0) {   /* hold SELECT: settings */
         select_used = 1;
-        menu_open = !menu_open;
-        if (menu_row >= PROC_DEF[sel].nrows) menu_row = 0;
+        open_menu();
     }
+    if (held[B_X] && !x_used && now - held_since[B_X] > .6) { x_used = 1; open_looks(); }   /* hold X: looks */
     if (held[B_L2] && held[B_R2]) {                                     /* hold L2 + R2 to leave */
         double since = held_since[B_L2] > held_since[B_R2] ? held_since[B_L2] : held_since[B_R2];
         if (now - since > 1.5) running = 0;
@@ -465,13 +535,60 @@ static void hands(float dt)
     }
 }
 
+/* ---------- black or stuck? say why ---------- */
+
+static const Proc *blame(int *which)
+{
+    if (pr[touched].on) { *which = touched; return &pr[touched]; }
+    for (int p = PR_COUNT - 1; p >= 0; p--) if (pr[p].on) { *which = p; return &pr[p]; }
+    return NULL;
+}
+
+/* looks at the picture now and then (a few points): nobody should have to guess why it went black */
+static void check_picture(double now)
+{
+    static double next;
+    static uint8_t src0[PROBE_N], out0[PROBE_N];
+    static int black, stuck, dark;
+    if (vid && video_failed(vid)) { snprintf(hint, sizeof(hint), "This clip is damaged. L1/R1: another clip"); return; }
+    if (now < next) return;
+    next = now + .7;
+    uint8_t src[PROBE_N], out[PROBE_N];
+    engine_probe(src, out);
+    int sl = 0, ol = 0, sd = 0, od = 0, smin = 255, smax = 0, omin = 255, omax = 0;
+    for (int i = 0; i < PROBE_N; i++) { sl += src[i]; ol += out[i]; sd += abs(src[i] - src0[i]); od += abs(out[i] - out0[i]);
+        if (src[i] < smin) smin = src[i];
+        if (src[i] > smax) smax = src[i];
+        if (out[i] < omin) omin = out[i];
+        if (out[i] > omax) omax = out[i]; }
+    memcpy(src0, src, sizeof(src)); memcpy(out0, out, sizeof(out));
+    int src_dark = sl < 4 * PROBE_N, out_dark = ol < 3 * PROBE_N;
+    dark = src_dark && out_dark ? dark + 1 : 0;
+    int blank = !out_dark && omax - omin < 4 && smax - smin > 20;      /* one flat color */
+    black = (out_dark && !src_dark) || blank ? black + 1 : 0;
+    stuck = !frozen && !out_dark && sd > 3 * PROBE_N && od < PROBE_N / 4 ? stuck + 1 : 0;
+    int p = 0;
+    hint[0] = 0;
+    if (black >= 2 && blame(&p)) snprintf(hint, sizeof(hint), "%s because of %s: choose %s, press B", blank ? "Blank" : "Black", PROC_DEF[p].name, PROC_DEF[p].code);
+    else if (stuck >= 3 && blame(&p)) snprintf(hint, sizeof(hint), "%s hides the clip: choose %s, hold L2", PROC_DEF[p].name, PROC_DEF[p].code);
+    else if (dark >= 4) snprintf(hint, sizeof(hint), vid ? "The clip itself is black here" : "Nothing to show yet");
+}
+
 /* ---------- the screen ---------- */
+
+/* shortens text to fit in w (in 768-high units), with .. at the end */
+static void fit(char *b, float size, float w)
+{
+    int n = (int)(w / (hud_text_w(size * 10, "M") / 10));
+    if (n < 3) n = 3;
+    if ((int)strlen(b) > n) { b[n] = 0; b[n - 1] = b[n - 2] = '.'; }
+}
 
 static float txt(float k, float x, float y, float s, uint32_t c, const char *str) { return hud_text(x * k, y * k, s * k, c, str) / k; }
 
 static void draw_hud(int sw, int sh, double now, float fps)
 {
-    float k = sh / 768.f, W = sw / k;
+    float k = sh / 768.f, W = sw / k, rec_x = W - 12;
     char b[160], bx[48], by[48];
     hud_begin(sw, sh);
 #define R(x, y, w, h, c) hud_rect((x) * k, (y) * k, (w) * k, (h) * k, c)
@@ -486,13 +603,18 @@ static void draw_hud(int sw, int sh, double now, float fps)
             R(x, 11, 26, 26, C_TEAL);
             T(x + 6, 11, 24, 0x0b0b0cff, "A");
             x += 36;
-            snprintf(b, sizeof(b), vidb ? "%.22s" : "%.40s", clip[cur_clip]);
+            float room = W - x - 150 - (rec ? 180 : 0) - (frozen ? 124 : 0);
+            if (vidb) room = room / 2 - 40;
+            snprintf(b, sizeof(b), "%.100s", clip[cur_clip]); fit(b, 22, room);
             x += T(x, 11, 22, C_TEXT, b) + 24;
-            if (vidb && nclips) {
+            if (vidb) {
+                int hold = pr[PR_KEY].v[KEY_ROW_HOLD] >= 1;
                 R(x, 11, 26, 26, C_AMBER);
                 T(x + 6, 11, 24, 0x0b0b0cff, "B");
-                snprintf(b, sizeof(b), "%.28s%s", clip[(cur_clip + 1) % nclips], pr[PR_KEY].v[KEY_ROW_HOLD] >= 1 ? "  HELD" : "");
-                T(x + 36, 11, 22, C_TEXT, b);
+                snprintf(b, sizeof(b), "%.100s", clipb_name); fit(b, 22, room - (hold ? 70 : 0));
+                x += 36;
+                x += T(x, 11, 22, C_TEXT, b);
+                if (hold) T(x + 12, 11, 22, C_AMBER, "HELD");
             }
         } else T(x, 11, 22, C_DIM, "TEST PICTURE");
         float rx = W - 16;
@@ -500,11 +622,12 @@ static void draw_hud(int sw, int sh, double now, float fps)
         rx -= hud_text_w(22 * k, b) / k; T(rx, 11, 22, C_DIM, b);
         if (flash_limit) { rx -= 30; R(rx, 18, 12, 12, C_TEAL); }
         if (frozen) { rx -= 120; R(rx, 9, 104, 30, C_AMBER); T(rx + 12, 11, 22, 0x0b0b0cff, "FREEZE"); }
+        rec_x = rx - 12;
     }
     if (rec) {
         double s = now - rec_t0;
         snprintf(b, sizeof(b), "REC %02d:%02d", (int)s / 60, (int)s % 60);
-        float w = hud_text_w(22 * k, b) / k + 44, x = hud_on ? W / 2 - w / 2 : W - w - 12;
+        float w = hud_text_w(22 * k, b) / k + 44, x = rec_x - w;
         R(x, hud_on ? 8 : 10, w, 32, 0x000000c0);
         if (fmod(now, 1.0) < .6) R(x + 10, (hud_on ? 8 : 10) + 10, 12, 12, C_RED);
         T(x + 30, hud_on ? 12 : 14, 22, C_WHITE, b);
@@ -552,7 +675,7 @@ static void draw_hud(int sw, int sh, double now, float fps)
         R(bxp + 36.5f, byp, 1, 74, C_LINE); R(bxp, byp + 36.5f, 74, 1, C_LINE);
         R(bxp + 5 + p->x * 64 - 5, byp + 5 + (1 - p->y) * 64 - 5, 10, 10, C_AMBER);
 
-        T(16, 768 - 30, 14, 0xa3a19aff, "A on/off  B reset  X freeze  Y nudge  UP/DN mode  L1/R1 clip  START rec  SELECT hide (hold: settings)  hold L2+R2 quit");
+        T(16, 768 - 30, 14, 0xa3a19aff, "A on/off  B reset  X freeze (hold: LOOKS)  Y nudge  UP/DN mode  L1/R1 clip  START rec  SELECT hide (hold: settings)  L2+R2 quit");
 
         if (menu_open) {
             float mx = W - 470, my = 60, mw = 454, mh = y0 - 74;
@@ -561,10 +684,10 @@ static void draw_hud(int sw, int sh, double now, float fps)
             T(mx + 20, my + 14, 30, C_AMBER, d->name);
             T(mx + mw - 170, my + 22, 15, 0xa3a19aff, "SETTINGS");
             for (int r = 0; r < d->nrows; r++) {
-                float ry = my + 64 + r * 54;
+                float ry = my + 60 + r * 48;
                 int s = r == menu_row;
-                if (s) R(mx + 8, ry - 4, mw - 16, 48, 0xffb02e24u);
-                if (r == ROW_WOBBLE(d)) R(mx + 20, ry - 8, mw - 40, 1, C_LINE);
+                if (s) R(mx + 8, ry - 4, mw - 16, 44, 0xffb02e24u);
+                if (r == ROW_WOBBLE(d)) R(mx + 20, ry - 6, mw - 40, 1, C_LINE);
                 T(mx + 20, ry, 20, s ? C_AMBER : C_TEXT, d->row[r].label);
                 proc_rowtext(sel, p, r, b, sizeof(b));
                 float vw = hud_text_w(20 * k, b) / k;
@@ -576,16 +699,43 @@ static void draw_hud(int sw, int sh, double now, float fps)
                         R(mx + 20 + c * seg + 1, ry + 30, seg - 2, 5, c == (int)p->v[r] ? (s ? C_AMBER : C_TEAL) : 0x26262aff);
                 }
             }
-            snprintf(b, sizeof(b), "WOBBLE moves %s by itself", proc_xname(sel, p));
-            T(mx + 20, my + mh - 64, 15, C_DIM, b);
-            T(mx + 20, my + mh - 36, 15, 0xa3a19aff, "UP/DOWN choose  LEFT/RIGHT change  B close");
+            static const char *from[3] = { "by itself", "pushed by the wobble before it", "with the picture's brightness" };
+            int mv = (int)p->v[ROW_WMOVES(d)];
+            snprintf(b, sizeof(b), "WOBBLE moves %s%s%s %s", mv == 3 ? "AMT" : mv == 1 ? proc_yname(sel, p) : proc_xname(sel, p),
+                     mv == 2 ? "+" : "", mv == 2 ? proc_yname(sel, p) : "", from[(int)p->v[ROW_WFROM(d)] % 3]);
+            T(mx + 20, my + mh - 58, 14, C_DIM, b);
+            T(mx + 20, my + mh - 32, 15, 0xa3a19aff, "UP/DOWN choose  LEFT/RIGHT change  B close");
+        }
+        if (looks_open) {
+            float mx = W - 470, my = 60, mw = 454, mh = y0 - 74;
+            R(mx, my, mw, mh, 0x0a0a0bf2u);
+            hud_frame(mx * k, my * k, mw * k, mh * k, 1 * k, C_LINE);
+            T(mx + 20, my + 14, 30, C_AMBER, "LOOKS");
+            int n = looks_count(), vis = 11, top = look_row - vis / 2;
+            if (top > n - vis) top = n - vis;
+            if (top < 0) top = 0;
+            for (int i = 0; i < vis && top + i < n; i++) {
+                int r = top + i, s = r == look_row;
+                float ry = my + 62 + i * 36;
+                if (s) R(mx + 8, ry - 5, mw - 24, 34, 0xffb02e24u);
+                if (r == MY_LOOKS) R(mx + 20, ry - 6, mw - 48, 1, C_LINE);
+                snprintf(b, sizeof(b), "%s", looks_name(r)); fit(b, 20, mw - 56);
+                T(mx + 20, ry, 20, s ? C_AMBER : looks_used(r) ? C_TEXT : C_DIM, b);
+            }
+            R(mx + mw - 10, my + 58, 4, vis * 36, 0x26262aff);
+            R(mx + mw - 10, my + 58 + (float)top / n * vis * 36, 4, (float)vis / n * vis * 36, C_DIM);
+            T(mx + 20, my + mh - 32, 15, 0xa3a19aff, "A use it   Y save here (MINE)   B close");
         }
     }
-    if (toast[0] && (toast_stays || now < toast_until)) {
-        float w = hud_text_w(22 * k, toast) / k + 40, x = W / 2 - w / 2, y = hud_on ? 64 : 20;
+    int toast_up = toast[0] && (toast_stays || now < toast_until), panel = menu_open || looks_open;
+    for (int i = 0; i < 2; i++) {        /* the message, and under it why the picture is black or stuck */
+        if (i ? !hint[0] : !toast_up) continue;
+        float space = panel ? W - 470 - 24 : W - 24;
+        snprintf(b, sizeof(b), "%s", i ? hint : toast); fit(b, i ? 18 : 22, space - 40);
+        float size = i ? 18 : 22, w = hud_text_w(size * k, b) / k + 40, x = panel ? 12 : W / 2 - w / 2, y = (hud_on ? 64 : 20) + (i && toast_up ? 50 : 0);
         R(x, y, w, 42, 0x09090ae6u);
-        hud_frame(x * k, y * k, w * k, 42 * k, 1 * k, C_AMBER);
-        T(x + 20, y + 9, 22, C_WHITE, toast);
+        hud_frame(x * k, y * k, w * k, 42 * k, 1 * k, i ? C_RED : C_AMBER);
+        T(x + 20, y + (i ? 11 : 9), size, C_WHITE, b);
     }
 #undef R
 #undef T
@@ -659,6 +809,7 @@ int main(int argc, char **argv)
     nlog("RASTER %s", VERSION);
     srand((unsigned)time(NULL) ^ (unsigned)getpid());
     load_config();
+    looks_load(LOOKS_FILE);
     for (int i = 0; i < PR_COUNT; i++) proc_default(i, &pr[i]);
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK) != 0) {
@@ -830,25 +981,44 @@ int main(int argc, char **argv)
             if (!frozen) clip_t += sdt;
             if (vid) {
                 const uint8_t *px;
-                if (video_frame(vid, clip_t, rec ? 150 : 0, &px) && px) engine_source_rgba(px);
+                if (video_frame(vid, clip_t, rec ? 1000 : 0, &px) && px) engine_source_rgba(px);
+                /* too heavy for the Brick? Then the clip's clock waits for the picture: while
+                 * recording always (no skips), live once it's clearly behind (it plays slower) */
+                double lag = video_lag(vid, clip_t);
+                if (lag > (rec ? .01 : .4)) {
+                    clip_t -= lag;
+                    if (!rec && clip_t > .5 && !slow_told) { slow_told = 1; say("Heavy clip: plays slow here, records at full speed"); nlog("heavy clip: can't decode it in real time"); }
+                }
             } else engine_source_pattern((float)now);
             /* clip B, only while KEY is using it */
             int want_b = pr[PR_KEY].on && (int)pr[PR_KEY].v[KEY_ROW_FROM] == KEY_FROM_CLIPB;
             if (want_b && !vidb) open_b();
             if (!want_b && vidb) close_b();
-            if (vidb && !(int)pr[PR_KEY].v[KEY_ROW_HOLD]) {
+            if (vidb && (!(int)pr[PR_KEY].v[KEY_ROW_HOLD] || !vidb_got)) {   /* (HOLD needs one picture first) */
                 const uint8_t *px;
                 if (!frozen) clipb_t += sdt;
-                if (video_frame(vidb, clipb_t, rec ? 150 : 0, &px) && px) engine_source_b_rgba(px);
+                if (video_frame(vidb, clipb_t, rec ? 1000 : 0, &px) && px) { engine_source_b_rgba(px); vidb_got = 1; }
+                double lag = video_lag(vidb, clipb_t);
+                if (lag > (rec ? .01 : .4)) clipb_t -= lag;
+                if (video_failed(vidb)) { close_b(); vidb_failed = 1; say("Clip B is damaged: using an echo instead"); }
             }
             engine_step(pr, (float)now, (float)sdt, flash_limit, frozen);
             steps++;
             if (rec) {
                 engine_read(frame_px);
-                rec_push(rec, frame_px, 250);
+                rec_push(rec, frame_px, 2000);
+                static int look; int low = 0;
+                if (++look % FPS == 0) { long mb = card_mb(); low = mb >= 0 && mb < 12; }
+                if (low || rec_failed(rec)) {
+                    rec_toggle();
+                    char was[128]; snprintf(was, sizeof(was), "%s", toast);
+                    if (low) say("Card nearly full, stopped. %s", was);
+                    toast_until = clock_now() + 8;
+                }
             }
         }
 
+        check_picture(now);
         engine_blit(engine_output(), sw, sh);
         draw_hud(sw, sh, now, fps);
 #ifdef RASTER_TEST
@@ -864,8 +1034,10 @@ int main(int argc, char **argv)
             double span = now - stat_from;
             char vs_txt[200] = "no clip";
             if (vid) video_stats(vid, vs_txt, sizeof(vs_txt));
-            nlog("steps %.1f/s, screen %.1f/s, slowest %.0f ms | %s%s", steps / span, frames / span, worst * 1000, vs_txt,
-                 rec ? " | recording" : "");
+            char chain[60] = ""; int cn = 0;
+            for (int p = 0; p < PR_COUNT; p++) if (pr[p].on) cn += snprintf(chain + cn, sizeof(chain) - cn, " %s", PROC_DEF[p].code);
+            nlog("steps %.1f/s, screen %.1f/s, slowest %.0f ms | %s%s |%s", steps / span, frames / span, worst * 1000, vs_txt,
+                 rec ? " | recording" : "", chain);
             stat_from = now; stat_at = now + (now < 60 ? 10 : 30); frames = steps = 0; worst = 0;
         }
     }

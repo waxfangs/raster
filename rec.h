@@ -11,6 +11,7 @@ Rec *rec_start(const char *path, int w, int h, int fps, char *why, int why_n);
 int rec_push(Rec *r, const uint8_t *rgba, int wait_ms);
 int rec_frames(Rec *r);
 int rec_dropped(Rec *r);
-int rec_stop(Rec *r);   /* finishes the file; returns 1 if it was written cleanly */
+int rec_failed(Rec *r);                             /* 1: writing stopped working (card full or removed) */
+int rec_stop(Rec *r, int *frames);   /* finishes the file; returns 1 if it was written cleanly */
 
 #endif

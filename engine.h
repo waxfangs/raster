@@ -25,7 +25,7 @@
 /* in chain order: the screen shows them in this order too */
 enum { PR_TIME, PR_PAT, PR_GEO, PR_MIR, PR_BEND, PR_KEY, PR_GLT, PR_FEED, PR_SCAN, PR_COLOR, PR_COUNT };
 
-#define MAX_ROWS 6
+#define MAX_ROWS 8
 enum { ROW_CHOICE, ROW_LEVEL };
 typedef struct {
     const char *label;
@@ -59,8 +59,10 @@ void proc_ytext(int p, const Proc *pr, char *buf, int n);
 void proc_rowtext(int p, const Proc *pr, int row, char *buf, int n);
 
 /* rows every process shares, at the end of its list */
-#define ROW_WOBBLE(pd) ((pd)->nrows - 2)
-#define ROW_WSHAPE(pd) ((pd)->nrows - 1)
+#define ROW_WOBBLE(pd) ((pd)->nrows - 4)
+#define ROW_WSHAPE(pd) ((pd)->nrows - 3)
+#define ROW_WMOVES(pd) ((pd)->nrows - 2)    /* which setting it moves */
+#define ROW_WFROM(pd)  ((pd)->nrows - 1)    /* its own clock, the wobble before it in the chain, or the picture */
 
 /* KEY's settings rows, for main.c (which feeds clip B) */
 enum { KEY_ROW_FROM, KEY_ROW_BY, KEY_ROW_BLEND, KEY_ROW_HOLD };
@@ -78,5 +80,8 @@ GLuint engine_output(void);
 void engine_read(uint8_t *rgba);                  /* the output, top row first */
 void engine_blit(GLuint tex, int sw, int sh);     /* draw a texture over the whole screen */
 void engine_clear_feedback(void);
+/* a rough look at the source and the output (16 x 12 points), to notice a black or stuck picture */
+#define PROBE_N 192
+void engine_probe(uint8_t src_l[PROBE_N], uint8_t out_l[PROBE_N]);
 
 #endif

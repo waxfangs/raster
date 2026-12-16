@@ -6,12 +6,18 @@
 
 typedef struct Video Video;
 
-Video *video_open(const char *path, int w, int h, char *why, int why_n);
+#define VIDEO_MAX_PIXELS (1920 * 1440)   /* bigger (4K) is too much for the Brick's memory */
+
+/* from_half: start half-way through (KEY's clip B, when it's the same clip) */
+Video *video_open(const char *path, int w, int h, int from_half, char *why, int why_n);
 /* The newest frame at or before clip time t (seconds, keeps counting past the end:
  * the clip loops). wait_ms > 0 waits that long for the decoder to catch up
  * (recording, so no frame is skipped). Returns 1 and sets *rgba when the frame
  * changed since the last call. *rgba stays valid until the next call. */
 int video_frame(Video *v, double t, int wait_ms, const uint8_t **rgba);
+/* how many seconds the picture is behind clip time t because decoding is too slow (0 = keeping up) */
+double video_lag(Video *v, double t);
+int video_failed(Video *v);                        /* 1: the file is damaged, nothing more will come */
 double video_duration(Video *v);
 void video_describe(Video *v, char *buf, int n);   /* codec, size, rate */
 void video_stats(Video *v, char *buf, int n);      /* decoding speed since the last call */

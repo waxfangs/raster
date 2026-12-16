@@ -1,0 +1,117 @@
+/* RASTER - looks (see looks.h) */
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+#include <unistd.h>
+#include "looks.h"
+
+static Proc mine[MY_LOOKS][PR_COUNT];
+static int used[MY_LOOKS];
+
+/* x, y: the right stick; a: amount. on() switches a process on and returns it. */
+static Proc *on(Proc *p, int i, float x, float y, float a) { p[i].on = 1; p[i].x = x; p[i].y = y; p[i].amt = a; return &p[i]; }
+static void wob(Proc *p, int i, int rate, int shape, int moves, int from)
+{
+    const ProcDef *d = &PROC_DEF[i];
+    p[i].v[ROW_WOBBLE(d)] = rate; p[i].v[ROW_WSHAPE(d)] = shape; p[i].v[ROW_WMOVES(d)] = moves; p[i].v[ROW_WFROM(d)] = from;
+}
+
+static void l_clean(Proc *p) { (void)p; }
+static void l_tunnel(Proc *p) { Proc *q = on(p, PR_FEED, .62f, .8f, .95f); q->v[0] = 1; q->v[1] = .5f; q->v[2] = 2; wob(p, PR_FEED, 1, 0, 0, 0); }
+static void l_slit(Proc *p) { on(p, PR_TIME, .8f, 0, 1)->v[0] = 1; }
+static void l_ripple(Proc *p) { Proc *q = on(p, PR_TIME, .6f, .3f, 1); q->v[0] = 2; on(p, PR_COLOR, .08f, .7f, .8f)->v[0] = 0; }
+static void l_lines(Proc *p) { Proc *q = on(p, PR_SCAN, .4f, .4f, 1); q->v[1] = 2; q->v[2] = 1; wob(p, PR_SCAN, 1, 0, 0, 2); }
+static void l_petals(Proc *p) { Proc *q = on(p, PR_MIR, .2f, .6f, 1); q->v[0] = 5; q->v[1] = 5; q->v[2] = 1; on(p, PR_COLOR, .1f, .75f, 1)->v[1] = 1; }
+static void l_melt(Proc *p) { Proc *q = on(p, PR_BEND, .5f, .25f, 1); q->v[0] = 3; q->v[1] = 1; q->v[2] = 1; wob(p, PR_BEND, 1, 0, 2, 0);
+    q = on(p, PR_FEED, .5f, .55f, .8f); q->v[0] = 0; q->v[2] = 1; q->v[3] = 1; }
+static void l_inks(Proc *p) { Proc *q = on(p, PR_COLOR, .55f, .4f, 1); q->v[0] = 1; q->v[1] = 1; q = on(p, PR_BEND, .35f, .3f, 1); q->v[0] = 0; q->v[1] = 1; }
+static void l_streaks(Proc *p) { Proc *q = on(p, PR_GLT, .35f, .9f, 1); q->v[0] = 0; q->v[1] = 2; q->v[2] = 1; wob(p, PR_GLT, 2, 3, 0, 0); }
+static void l_drag(Proc *p) { Proc *q = on(p, PR_GLT, .85f, .6f, 1); q->v[0] = 2; on(p, PR_COLOR, .9f, .65f, .7f)->v[0] = 0; }
+static void l_dots(Proc *p) { Proc *q = on(p, PR_GLT, .05f, .4f, 1); q->v[0] = 3; q->v[3] = 2; }
+static void l_echo(Proc *p) { Proc *q = on(p, PR_KEY, .4f, .5f, .8f); q->v[0] = 1; q->v[1] = 0; q->v[2] = 3; q->px = .1f; on(p, PR_FEED, .5f, .5f, .75f)->v[0] = 0; }
+static void l_rings(Proc *p) { Proc *q = on(p, PR_PAT, .35f, .5f, .8f); q->v[0] = 1; q->v[1] = 0; q->v[2] = 3; q->v[3] = 1; on(p, PR_COLOR, .6f, .35f, 1)->v[0] = 1; }
+static void l_chain(Proc *p) { Proc *q = on(p, PR_PAT, .3f, .3f, 1); q->v[0] = 6; q->v[1] = 1; q->v[3] = 2; wob(p, PR_PAT, 2, 0, 2, 0);
+    q = on(p, PR_BEND, .4f, .3f, 1); q->v[0] = 2; q->v[1] = 1; wob(p, PR_BEND, 2, 0, 0, 1); on(p, PR_COLOR, .2f, .6f, 1); wob(p, PR_COLOR, 1, 0, 0, 1); }
+
+static const struct { const char *name; void (*set)(Proc *); } BUILT[] = {
+    { "CLEAN SLATE", l_clean }, { "TUNNEL BLOOM", l_tunnel }, { "SLIT GLASS", l_slit }, { "TIME RIPPLE", l_ripple },
+    { "GREEN LINES", l_lines }, { "PETALS", l_petals }, { "SLOW MELT", l_melt }, { "RUNNING INKS", l_inks },
+    { "SORT STREAKS", l_streaks }, { "COLOR DRAG", l_drag }, { "DUOTONE DOTS", l_dots }, { "ECHO TRAILS", l_echo },
+    { "RING WASH", l_rings }, { "CHAIN DRIFT", l_chain },
+};
+#define NBUILT ((int)(sizeof(BUILT) / sizeof(BUILT[0])))
+
+int looks_count(void) { return MY_LOOKS + NBUILT; }
+int looks_used(int i) { return i >= MY_LOOKS || used[i]; }
+
+const char *looks_name(int i)
+{
+    static char b[80];
+    if (i >= MY_LOOKS) return BUILT[i - MY_LOOKS].name;
+    int n = snprintf(b, sizeof(b), "MINE %d ", i + 1);
+    if (!used[i]) { snprintf(b + n, sizeof(b) - n, " (empty)"); return b; }
+    for (int p = 0; p < PR_COUNT; p++) if (mine[i][p].on) n += snprintf(b + n, sizeof(b) - n, " %s", PROC_DEF[p].code);
+    return b;
+}
+
+int looks_get(int i, Proc out[PR_COUNT])
+{
+    if (i < 0 || i >= looks_count() || !looks_used(i)) return 0;
+    if (i < MY_LOOKS) { memcpy(out, mine[i], sizeof(mine[i])); return 1; }
+    for (int p = 0; p < PR_COUNT; p++) { proc_default(p, &out[p]); out[p].on = 0; }
+    BUILT[i - MY_LOOKS].set(out);
+    return 1;
+}
+
+static float lim(float v, float a, float b) { return isfinite(v) ? (v < a ? a : v > b ? b : v) : a; }
+
+/* one line for each process: look number, its code, on, x, y, px, py, amount, settings */
+void looks_load(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char line[300], code[8];
+    while (fgets(line, sizeof(line), f)) {
+        int n, o;
+        Proc q;
+        memset(&q, 0, sizeof(q));
+        float *v = q.v;
+        if (line[0] == '#' || sscanf(line, "%d %7s %d %f %f %f %f %f %f %f %f %f %f %f %f %f", &n, code, &o, &q.x, &q.y, &q.px, &q.py, &q.amt,
+                                     &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) != 16 || n < 1 || n > MY_LOOKS) continue;
+        for (int p = 0; p < PR_COUNT; p++) {
+            if (strcmp(code, PROC_DEF[p].code)) continue;
+            if (!used[n - 1]) { for (int k = 0; k < PR_COUNT; k++) { proc_default(k, &mine[n - 1][k]); mine[n - 1][k].on = 0; } used[n - 1] = 1; }
+            q.on = o != 0;
+            q.x = lim(q.x, 0, 1); q.y = lim(q.y, 0, 1); q.amt = lim(q.amt, 0, 1); q.px = lim(q.px, -1, 1); q.py = lim(q.py, -1, 1);
+            for (int r = 0; r < MAX_ROWS; r++) {
+                const Row *row = &PROC_DEF[p].row[r];
+                if (r >= PROC_DEF[p].nrows) v[r] = 0;
+                else v[r] = row->type == ROW_LEVEL ? lim(v[r], 0, 1) : floorf(lim(v[r], 0, (float)(row->n - 1)));
+            }
+            mine[n - 1][p] = q;
+        }
+    }
+    fclose(f);
+}
+
+int looks_save(int i, const Proc p[PR_COUNT], const char *path)
+{
+    if (i < 0 || i >= MY_LOOKS) return 0;
+    memcpy(mine[i], p, sizeof(mine[i]));
+    used[i] = 1;
+    char tmp[300];
+    snprintf(tmp, sizeof(tmp), "%s.new", path);      /* write a new file, then swap: a power cut can't lose the old one */
+    FILE *f = fopen(tmp, "w");
+    if (!f) return 0;
+    fprintf(f, "# RASTER: your looks\n");
+    for (int n = 0; n < MY_LOOKS; n++)
+        for (int k = 0; used[n] && k < PR_COUNT; k++) {
+            const Proc *q = &mine[n][k];
+            fprintf(f, "%d %s %d %.4f %.4f %.4f %.4f %.4f", n + 1, PROC_DEF[k].code, q->on, q->x, q->y, q->px, q->py, q->amt);
+            for (int r = 0; r < MAX_ROWS; r++) fprintf(f, " %.4f", q->v[r]);
+            fputc('\n', f);
+        }
+    int ok = !ferror(f) && fflush(f) == 0 && fsync(fileno(f)) == 0;
+    if (fclose(f) != 0) ok = 0;
+    return ok && rename(tmp, path) == 0;
+}

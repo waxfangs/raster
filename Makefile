@@ -6,7 +6,7 @@ ifeq ($(shell uname -m),aarch64)
 CFLAGS += -mcpu=cortex-a53
 endif
 FF  ?= third/ffmpeg-arm64
-SRC  = main.c engine.c gl.c hud.c video.c rec.c log.c
+SRC  = main.c engine.c looks.c gl.c hud.c video.c rec.c log.c
 FFLIBS = $(FF)/lib/libavformat.a $(FF)/lib/libavcodec.a $(FF)/lib/libswscale.a $(FF)/lib/libavutil.a
 
 raster: $(SRC) $(wildcard *.h)
@@ -20,8 +20,8 @@ trimui: raster
 > chmod +x dist/Apps/RASTER/raster dist/Apps/RASTER/launch.sh
 
 # every look, through the real shaders, without a screen (needs Mesa EGL)
-enginetest: test/enginetest.c engine.c gl.c engine.h glmini.h
-> $(CC) -O2 -Wall -o $@ test/enginetest.c engine.c gl.c -ldl -lm
+enginetest: test/enginetest.c engine.c looks.c gl.c engine.h glmini.h
+> $(CC) -O2 -Wall -o $@ test/enginetest.c engine.c looks.c gl.c -ldl -lm
 
 clean:
 > rm -rf raster dist enginetest

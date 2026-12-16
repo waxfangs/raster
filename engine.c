@@ -8,61 +8,63 @@
 
 #define WOBBLE_ROWS \
     { "WOBBLE", ROW_CHOICE, 4, { "OFF", "SLOW", "MEDIUM", "FAST" } }, \
-    { "WOBBLE SHAPE", ROW_CHOICE, 4, { "SINE", "SQUARE", "SAW", "NOISE" } }
+    { "WOBBLE SHAPE", ROW_CHOICE, 4, { "SINE", "SQUARE", "SAW", "NOISE" } }, \
+    { "WOBBLE MOVES", ROW_CHOICE, 4, { "MAIN", "SECOND", "BOTH", "AMOUNT" } }, \
+    { "WOBBLE FROM", ROW_CHOICE, 3, { "CLOCK", "CHAIN", "PICTURE" } }
 #define SPIN_ROW { "SPIN", ROW_CHOICE, 4, { "STILL", "SLOW", "MEDIUM", "FAST" } }
 
 const ProcDef PROC_DEF[PR_COUNT] = {
-    { "TIM", "TIME", "SPAN", "BANDS", "OFFSET", 4, {
+    { "TIM", "TIME", "SPAN", "BANDS", "OFFSET", 6, {
         { "SHAPE", ROW_CHOICE, 6, { "SWEEP X", "SWEEP Y", "RADIAL", "BRIGHT", "DARK", "WAVES" } },
         { "BLEND", ROW_CHOICE, 2, { "SMOOTH", "STEPPED" } },
         WOBBLE_ROWS } },
-    { "PAT", "PATTERN", "SCALE", "EDGE", "TURN/PHASE", 6, {
+    { "PAT", "PATTERN", "SCALE", "EDGE", "TURN/PHASE", 8, {
         { "SHAPE", ROW_CHOICE, 7, { "WAVES", "RINGS", "SPIRAL", "CHECKER", "DOTS", "NOISE", "PLASMA" } },
         { "USE", ROW_CHOICE, 3, { "MIX IN", "BEND", "MATTE ONLY" } },
         { "BLEND", ROW_CHOICE, 5, { "ADD", "MULTIPLY", "SCREEN", "DIFFERENCE", "OVER" } },
         { "MOTION", ROW_CHOICE, 4, { "STILL", "SLOW", "MEDIUM", "FAST" } },
         WOBBLE_ROWS } },
-    { "GEO", "GEO", "TURN", "ZOOM", "PAN", 6, {
+    { "GEO", "GEO", "TURN", "ZOOM", "PAN", 8, {
         { "TILE", ROW_CHOICE, 6, { "1", "2 x 2", "3 x 3", "4 x 4", "6 x 6", "8 x 8" } },
         { "PIXELATE", ROW_CHOICE, 6, { "OFF", "2", "4", "8", "16", "32" } },
         { "EDGES", ROW_CHOICE, 4, { "WRAP", "MIRROR", "STRETCH", "BLACK" } },
         SPIN_ROW,
         WOBBLE_ROWS } },
-    { "MIR", "MIRROR", "ANGLE", "ZOOM", "CENTER", 5, {
+    { "MIR", "MIRROR", "ANGLE", "ZOOM", "CENTER", 7, {
         { "MODE", ROW_CHOICE, 6, { "LEFT > RIGHT", "RIGHT > LEFT", "TOP > BOTTOM", "BOTTOM > TOP", "QUARTERS", "KALEIDOSCOPE" } },
         { "SLICES", ROW_CHOICE, 8, { "2", "3", "4", "5", "6", "8", "12", "16" } },
         SPIN_ROW,
         WOBBLE_ROWS } },
-    { "BND", "BEND", "STRENGTH", "SCALE", "DIRECTION", 5, {
+    { "BND", "BEND", "STRENGTH", "SCALE", "DIRECTION", 7, {
         { "BENT BY", ROW_CHOICE, 5, { "EDGES", "BRIGHTNESS", "WAVES", "NOISE", "COLOR" } },
         { "EDGES", ROW_CHOICE, 3, { "WRAP", "MIRROR", "STRETCH" } },
         { "MOTION", ROW_CHOICE, 4, { "STILL", "SLOW", "MEDIUM", "FAST" } },
         WOBBLE_ROWS } },
-    { "KEY", "KEY", "LEVEL", "SOFT", "B POSITION", 6, {
+    { "KEY", "KEY", "LEVEL", "SOFT", "B POSITION", 8, {
         { "B FROM", ROW_CHOICE, 3, { "CLIP B", "ECHO", "PATTERN" } },
         { "KEY BY", ROW_CHOICE, 5, { "B LIGHT", "B DARK", "B COLOR", "PATTERN", "NONE" } },
         { "BLEND", ROW_CHOICE, 6, { "NORMAL", "ADD", "MULTIPLY", "SCREEN", "DIFFERENCE", "OVERLAY" } },
         { "HOLD B", ROW_CHOICE, 2, { "OFF", "ON" } },
         WOBBLE_ROWS } },
-    { "GLT", "GLITCH", "AMOUNT", "RATE", "-", 6, {
+    { "GLT", "GLITCH", "AMOUNT", "RATE", "-", 8, {
         { "MODE", ROW_CHOICE, 4, { "PIXEL SORT", "BLOCK SHIFT", "MOSH SMEAR", "DITHER" } },
         { "DIRECTION", ROW_CHOICE, 4, { "RIGHT", "LEFT", "DOWN", "UP" } },
         { "SIZE", ROW_CHOICE, 3, { "FINE", "MEDIUM", "CHUNKY" } },
         { "DITHER COLOR", ROW_CHOICE, 3, { "RGB", "MONO", "DUOTONE" } },
         WOBBLE_ROWS } },
-    { "FBK", "FEEDBACK", "ROTATE", "ZOOM", "DRIFT", 6, {
+    { "FBK", "FEEDBACK", "ROTATE", "ZOOM", "DRIFT", 8, {
         { "MIX", ROW_CHOICE, 5, { "BLEND", "KEY LIGHT", "KEY DARK", "ADD", "DIFFERENCE" } },
         { "KEY LEVEL", ROW_LEVEL, 0, { 0 } },
         { "HUE DRIFT", ROW_CHOICE, 5, { "OFF", "+1", "+4", "+12", "-4" } },
         { "EDGES", ROW_CHOICE, 4, { "WRAP", "MIRROR", "STRETCH", "BLACK" } },
         WOBBLE_ROWS } },
-    { "SCN", "SCAN", "HEIGHT", "LINES", "TILT", 6, {
+    { "SCN", "SCAN", "HEIGHT", "LINES", "TILT", 8, {
         { "MODE", ROW_CHOICE, 4, { "HORIZONTAL", "VERTICAL", "GRID", "RINGS" } },
         { "LINE COLOR", ROW_CHOICE, 4, { "PICTURE", "WHITE", "GREEN", "AMBER" } },
         { "LINE", ROW_CHOICE, 3, { "THIN", "MEDIUM", "THICK" } },
         { "BEHIND", ROW_CHOICE, 3, { "BLACK", "DIM PICTURE", "PICTURE" } },
         WOBBLE_ROWS } },
-    { "COL", "COLOR", "HUE", "DEPTH", "SHIFT", 4, {
+    { "COL", "COLOR", "HUE", "DEPTH", "SHIFT", 6, {
         { "MODE", ROW_CHOICE, 5, { "HUE + SAT", "PALETTE", "POSTERIZE", "SOLARIZE", "RGB SPLIT" } },
         { "CYCLE", ROW_CHOICE, 3, { "OFF", "SLOW", "FAST" } },
         WOBBLE_ROWS } },
@@ -278,7 +280,7 @@ static const char *FS_FEED =
     "  fb = clamp(hue(fb, u_hue), 0.0, 1.0);\n"
     "  float k = smoothstep(u_key - 0.06, u_key + 0.06, luma(inc));\n"
     "  vec3 o;\n"
-    "  if (u_mix < 0.5) o = mix(inc, fb, u_amt * 0.98);\n"
+    "  if (u_mix < 0.5) o = mix(inc, fb, u_amt * 0.94);\n"
     "  else if (u_mix < 1.5) o = mix(fb * u_amt, inc, k);\n"
     "  else if (u_mix < 2.5) o = mix(fb * u_amt, inc, 1.0 - k);\n"
     "  else if (u_mix < 3.5) o = inc * (1.0 - 0.6 * u_amt) + fb * u_amt * 0.9;\n"
@@ -383,9 +385,9 @@ static const char *FS_GEO =
     "  vec2 p = (uv - 0.5) * vec2(1.333, 1.0);\n"
     "  float c = cos(u_rot), s = sin(u_rot);\n"
     "  p = mat2(c, s, -s, c) * p / u_zoom - u_pan * vec2(0.667, 0.5);\n"
-    "  vec2 t = p / vec2(1.333, 1.0) * u_tile + 0.5;\n"
-    "  vec3 o = texture2D(u_in, edge(t, min(u_edge, 2.0))).rgb;\n"
-    "  if (u_edge > 2.5 && (t.x < 0.0 || t.y < 0.0 || t.x > 1.0 || t.y > 1.0)) o = vec3(0.0);\n"
+    "  vec2 w = p / vec2(1.333, 1.0) + 0.5, t = (w - 0.5) * u_tile + 0.5;\n"
+    "  vec3 o = texture2D(u_in, edge(t, u_edge > 2.5 ? (u_tile > 1.5 ? 0.0 : 2.0) : u_edge)).rgb;\n"
+    "  if (u_edge > 2.5 && (w.x < 0.0 || w.y < 0.0 || w.x > 1.0 || w.y > 1.0)) o = vec3(0.0);\n"
     "  gl_FragColor = vec4(o, 1.0);\n"
     "}\n";
 
@@ -594,9 +596,11 @@ enum { P_COPY, P_PATTERN, P_TIME, P_BEND, P_FEED, P_COLOR, P_LIMIT,
 static GLuint prog[P_N];
 static GLuint quad;
 static Target src, atlas, work[2], fbout[2], lim[2];
+static Target probe;
+static float src_luma = .5f, luma_fast = .5f, luma_slow = .5f, kick;   /* how the picture's brightness moves */
 static Target pat, bsrc, gbuf[2], gprev, motion;     /* PATTERN, clip B, GLITCH's memory */
 static int W, H, tile_w, tile_h, cols, rows, cap, head = -1, count;
-static int fb_cur, lim_cur, g_cur, b_loaded, b_fresh, g_last_mode = -1, frame_no;
+static int fb_cur, lim_cur, g_cur, b_loaded, b_have, g_last_mode = -1, frame_no;
 static GLuint final_tex;
 static float lfo_ph[PR_COUNT], lfo_noise[PR_COUNT][2], bend_tm, cyc, pat_tm, geo_spin, mir_spin, glt_tm;
 static char err[512];
@@ -726,6 +730,7 @@ int engine_init(int w, int h, int max_history)
     glBindTexture(GL_TEXTURE_2D, motion.tex);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    if (!target(&probe, 16, 24)) return 0;
     /* pixel sort compares exact neighbors */
     for (int i = 0; i < 2; i++) {
         glBindTexture(GL_TEXTURE_2D, gbuf[i].tex);
@@ -757,6 +762,9 @@ void engine_source_rgba(const uint8_t *rgba)
     glBindTexture(GL_TEXTURE_2D, src.tex);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    long sum = 0, n = 0;
+    for (int i = 0; i < W * H * 4; i += 4 * 331, n++) sum += rgba[i] * 3 + rgba[i + 1] * 6 + rgba[i + 2];
+    src_luma = (float)sum / (float)n / 2550.f;
 }
 
 void engine_source_b_rgba(const uint8_t *rgba)
@@ -765,7 +773,7 @@ void engine_source_b_rgba(const uint8_t *rgba)
     glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     b_loaded = 1;
-    b_fresh = 1;
+    b_have = 1;
 }
 
 void engine_source_b_none(void) { b_loaded = 0; }
@@ -789,33 +797,58 @@ void engine_clear_feedback(void)
     g_last_mode = -1;
 }
 
-/* wobble: a slow movement added to a process's main (X) setting */
-static float wobble(int p, const Proc *pr, float dt)
+/* wobble: something moves a process's settings by itself: its own clock, a clock pushed
+ * around by the wobble before it in the chain (patterns nobody set), or the picture */
+static float wobble(int p, const Proc *pr, float dt, float before)
 {
     const ProcDef *d = &PROC_DEF[p];
-    int rate = (int)pr->v[ROW_WOBBLE(d)], shape = (int)pr->v[ROW_WSHAPE(d)];
+    int rate = (int)pr->v[ROW_WOBBLE(d)] & 3, shape = (int)pr->v[ROW_WSHAPE(d)], from = (int)pr->v[ROW_WFROM(d)];
     if (!rate) return 0;
-    static const float hz[4] = { 0, .05f, .2f, .7f };
+    static const float hz[4] = { 0, .05f, .2f, .7f }, gain[4] = { 0, 5, 10, 20 };
+    if (from == 2) return clampf(kick * gain[rate], -1, 1);
     float old = lfo_ph[p];
     lfo_ph[p] = fmodf(lfo_ph[p] + hz[rate] * dt, 1.f);
     if (lfo_ph[p] < old) { lfo_noise[p][0] = lfo_noise[p][1]; lfo_noise[p][1] = (float)((p * 7919 + (int)(old * 1e5f)) % 1000) / 500.f - 1.f; }
-    float ph = lfo_ph[p], v;
+    float ph = lfo_ph[p];
+    if (from == 1 && shape != 3) { ph += before * .5f; ph -= floorf(ph); }
     switch (shape) {
-    case 1: v = ph < .5f ? 1.f : -1.f; break;
-    case 2: v = ph * 2.f - 1.f; break;
-    case 3: { float s = ph * ph * (3 - 2 * ph); v = lfo_noise[p][0] + (lfo_noise[p][1] - lfo_noise[p][0]) * s; } break;
-    default: v = sinf(ph * 6.2832f);
+    case 1: return ph < .5f ? 1.f : -1.f;
+    case 2: return ph * 2.f - 1.f;
+    case 3: { float s = ph * ph * (3 - 2 * ph), v = lfo_noise[p][0] + (lfo_noise[p][1] - lfo_noise[p][0]) * s;
+              return from == 1 ? clampf(v + before * .5f, -1, 1) : v; }
+    default: return sinf(ph * 6.2832f);
     }
-    return v * .25f;
+}
+
+static void move_settings(const Proc in[PR_COUNT], Proc out[PR_COUNT], float dt)
+{
+    luma_fast += (src_luma - luma_fast) * clampf(dt * 12.f, 0, 1);
+    luma_slow += (src_luma - luma_slow) * clampf(dt * .8f, 0, 1);
+    kick = luma_fast - luma_slow;
+    float before = 0;
+    for (int p = 0; p < PR_COUNT; p++) {
+        Proc *o = &out[p];
+        *o = in[p];
+        int moves = (int)o->v[ROW_WMOVES(&PROC_DEF[p])];
+        if (!(int)o->v[ROW_WOBBLE(&PROC_DEF[p])]) continue;
+        float w = wobble(p, o, dt, before);
+        if (moves == 0 || moves == 2) o->x = clampf(o->x + w * .25f, 0, 1);
+        if (moves == 1 || moves == 2) o->y = clampf(o->y + w * .25f, 0, 1);
+        if (moves == 3) o->amt *= .6f + .4f * w;
+        if (o->on) before = w;
+    }
 }
 
 static const float SPIN[4] = { 0, .15f, .6f, 2.f };    /* radians a second */
 static const float MOTION[4] = { 0, .3f, 1.f, 3.f };
 
-void engine_step(const Proc pr[PR_COUNT], float t, float dt, int flash_limit, int freeze_history)
+void engine_step(const Proc set[PR_COUNT], float t, float dt, int flash_limit, int freeze_history)
 {
+    Proc pr[PR_COUNT];
     float wx[PR_COUNT];
-    for (int p = 0; p < PR_COUNT; p++) wx[p] = clampf(pr[p].x + wobble(p, &pr[p], dt), 0, 1);
+    int any = 0;
+    move_settings(set, pr, dt);
+    for (int p = 0; p < PR_COUNT; p++) { wx[p] = pr[p].x; any |= pr[p].on; }
     frame_no++;
 
     /* keep the newest source frame in the history */
@@ -937,7 +970,7 @@ void engine_step(const Proc pr[PR_COUNT], float t, float dt, int flash_limit, in
         int from = (int)kp->v[KEY_ROW_FROM], hold = (int)kp->v[KEY_ROW_HOLD];
         GLuint b = bsrc.tex;
         if (from == KEY_FROM_PATTERN) b = pat.tex;
-        else if ((from == KEY_FROM_ECHO || !b_loaded) && (!hold || count < 2)) {
+        else if ((from == KEY_FROM_ECHO || !b_loaded) && (!hold || !b_have)) {   /* (HOLD needs a picture to hold first) */
             /* ECHO: the clip about two seconds ago (or as far back as the history goes) */
             int back = cap / 2 < count - 1 ? cap / 2 : count - 1;
             int i = ((head - back) % cap + cap) % cap;
@@ -947,6 +980,7 @@ void engine_step(const Proc pr[PR_COUNT], float t, float dt, int flash_limit, in
             glUniform2f(U("u_cell"), (float)(i % cols), (float)(i / cols));
             glUniform2f(U("u_inset"), .5f / tile_w, .5f / tile_h);
             draw_full(&bsrc);
+            b_have = count > 1;
         }
         use(P_KEY);
         tex(0, "u_in", in);
@@ -961,7 +995,6 @@ void engine_step(const Proc pr[PR_COUNT], float t, float dt, int flash_limit, in
         draw_full(&work[wi]);
         NEXT();
     }
-    b_fresh = 0;
 
     if (pr[PR_GLT].on) {
         const Proc *p = &pr[PR_GLT];
@@ -974,7 +1007,7 @@ void engine_step(const Proc pr[PR_COUNT], float t, float dt, int flash_limit, in
             use(P_MIX);
             tex(0, "u_a", in);
             tex(1, "u_b", gbuf[g_cur].tex);
-            glUniform1f(U("u_k"), p->y * .97f);
+            glUniform1f(U("u_k"), p->y * .94f);
             g_cur ^= 1;
             draw_full(&gbuf[g_cur]);
             static const int passes[3] = { 4, 8, 14 };
@@ -1065,7 +1098,7 @@ void engine_step(const Proc pr[PR_COUNT], float t, float dt, int flash_limit, in
         glUniform1f(U("u_zoom"), feed_zoom(p->y));
         glUniform1f(U("u_amt"), p->amt);
         glUniform1f(U("u_mix"), p->v[0]);
-        glUniform1f(U("u_key"), p->v[1]);
+        glUniform1f(U("u_key"), .08f + p->v[1] * .8f);   /* (0 or 100% would let nothing through) */
         glUniform1f(U("u_hue"), hd[(int)p->v[2] % 5] * 0.01745f);
         glUniform1f(U("u_edge"), p->v[3]);
         fb_cur ^= 1;
@@ -1121,7 +1154,7 @@ void engine_step(const Proc pr[PR_COUNT], float t, float dt, int flash_limit, in
         use(P_LIMIT);
         tex(0, "u_in", out);
         tex(1, "u_prev", lim[lim_cur].tex);
-        glUniform1f(U("u_k"), .14f);
+        glUniform1f(U("u_k"), any ? .14f : 1.f);   /* nothing on: the clip itself, untouched */
         lim_cur ^= 1;
         draw_to(&lim[lim_cur], 0, 0, W, H, 0);
         out = lim[lim_cur].tex;
@@ -1141,6 +1174,23 @@ void engine_read(uint8_t *rgba)
     glPixelStorei(GL_PACK_ALIGNMENT, 4);
     glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+void engine_probe(uint8_t src_l[PROBE_N], uint8_t out_l[PROBE_N])
+{
+    uint8_t px[PROBE_N * 2 * 4];
+    use(P_COPY);
+    tex(0, "u_in", src.tex);
+    draw_to(&probe, 0, 0, 16, 12, 0);
+    tex(0, "u_in", final_tex);
+    draw_to(&probe, 0, 12, 16, 12, 0);
+    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    glReadPixels(0, 0, 16, 24, GL_RGBA, GL_UNSIGNED_BYTE, px);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    for (int i = 0; i < PROBE_N * 2; i++) {
+        int l = (px[i * 4] * 3 + px[i * 4 + 1] * 6 + px[i * 4 + 2]) / 10;
+        if (i < PROBE_N) src_l[i] = (uint8_t)l; else out_l[i - PROBE_N] = (uint8_t)l;
+    }
 }
 
 void engine_blit(GLuint t, int sw, int sh)

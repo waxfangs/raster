@@ -21,7 +21,7 @@ static void save(const uint8_t *px, const char *name)
 static int play(const char *path, const char *tag)
 {
     char why[200] = "", d[200];
-    Video *v = video_open(path, 640, 480, why, sizeof(why));
+    Video *v = video_open(path, 640, 480, 0, why, sizeof(why));
     if (!v) { printf("%s: can't open: %s\n", path, why); return 0; }
     video_describe(v, d, sizeof(d));
     printf("%s: %s\n", path, d);
@@ -60,8 +60,9 @@ int main(int argc, char **argv)
         if (!rec_push(r, px, 500)) printf("dropped %d\n", f);
     }
     int frames = rec_frames(r);
-    int clean = rec_stop(r);
-    printf("recorded 90 frames (%d encoded before stop) in %.2f s, clean %d\n", frames, now_s() - t0, clean);
+    int clean = rec_stop(r, &frames);
+    printf("recorded 90 frames (%d written) in %.2f s, clean %d\n", frames, now_s() - t0, clean);
+    ok &= frames == 90;
     ok &= clean && play("/tmp/rt/rs_test.mp4", "rec");
     printf(ok ? "ALL OK\n" : "PROBLEM\n");
     return !ok;

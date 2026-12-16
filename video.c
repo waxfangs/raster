@@ -14,6 +14,7 @@
 #include "video.h"
 
 #define NSLOT 4
+#define STEP (1.0 / 30)          /* RASTER shows 30 pictures a second: more than that is dropped early */
 enum { FREE, QUEUED, SHOWN };
 
 struct Video {
@@ -35,6 +36,9 @@ struct Video {
     double frame_dur, base, loop_off, last_t, first_loop_len;
     int64_t first_pts;
     int frames_this_loop;
+    double due;                       /* when the next picture is wanted (thins 50/60/240 fps clips) */
+    double want, last_conv;           /* the clip time on screen now, and when a picture was last made */
+    int live;                         /* not recording: pictures may be skipped to keep up */
     /* speed */
     double busy;
     int decoded, late, waits;
@@ -134,8 +138,15 @@ static void emit(Video *v, AVFrame *f, double t_start)
     if (v->frames_this_loop > 0 && t < v->last_t - 0.5) t = v->last_t + v->frame_dur;   /* timestamps that jump back */
     v->last_t = t;
     v->frames_this_loop++;
+    if (t + .004 < v->due) return;
+    v->due = t - v->due > STEP ? t + STEP : v->due + STEP;
 
     pthread_mutex_lock(&v->mu);
+    if (v->live && v->want - t > .1 && now_s() - v->last_conv < .15) {   /* late: don't spend time on it */
+        v->busy += now_s() - t_start;
+        pthread_mutex_unlock(&v->mu);
+        return;
+    }
     v->busy += now_s() - t_start;
     int s = -1;
     while (!v->quit) {
@@ -148,7 +159,8 @@ static void emit(Video *v, AVFrame *f, double t_start)
     double c0 = now_s();
     if (!convert(v, f, v->slot[s])) return;
     pthread_mutex_lock(&v->mu);
-    v->busy += now_s() - c0;
+    v->last_conv = now_s();
+    v->busy += v->last_conv - c0;
     v->decoded++;
     v->pts[s] = t;
     v->seq[s] = v->next_seq++;
@@ -182,6 +194,10 @@ static void *run(void *arg)
             avcodec_flush_buffers(v->dec);
             continue;
         }
+        pthread_mutex_lock(&v->mu);
+        int behind = v->live && v->want - v->last_t > .2;
+        pthread_mutex_unlock(&v->mu);
+        v->dec->skip_frame = behind ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
         if (pkt->stream_index == v->si && avcodec_send_packet(v->dec, pkt) >= 0) {
             while (!v->quit && avcodec_receive_frame(v->dec, f) >= 0) { emit(v, f, t0); av_frame_unref(f); t0 = now_s(); }
         }
@@ -195,21 +211,27 @@ static void *run(void *arg)
     return NULL;
 }
 
-Video *video_open(const char *path, int w, int h, char *why, int why_n)
+Video *video_open(const char *path, int w, int h, int from_half, char *why, int why_n)
 {
     Video *v = calloc(1, sizeof(Video));
     if (!v) return NULL;
     v->W = w; v->H = h; v->shown = -1; v->first_pts = AV_NOPTS_VALUE;
     int r = avformat_open_input(&v->fmt, path, NULL, NULL);
-    if (r < 0) { av_strerror(r, why, why_n); goto fail; }
+    if (r < 0) { snprintf(why, why_n, "damaged, or not a video"); goto fail; }
+    for (unsigned i = 0; i < v->fmt->nb_streams; i++) {   /* before any decoding: 4K could use up the memory */
+        AVCodecParameters *c = v->fmt->streams[i]->codecpar;
+        if (c->codec_type == AVMEDIA_TYPE_VIDEO && !(v->fmt->streams[i]->disposition & AV_DISPOSITION_ATTACHED_PIC) &&
+            (long long)c->width * c->height > VIDEO_MAX_PIXELS) { snprintf(why, why_n, "too big (%dx%d), use 1080p or smaller", c->width, c->height); goto fail; }
+    }
     avformat_find_stream_info(v->fmt, NULL);
     const AVCodec *codec = NULL;
     v->si = av_find_best_stream(v->fmt, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
-    if (v->si < 0 || !codec) { snprintf(why, why_n, "no video this app can play (needs H.264, HEVC, MPEG-4, MJPEG, VP8/9)"); goto fail; }
+    if (v->si < 0 || !codec) { snprintf(why, why_n, "its format isn't supported (use H.264)"); goto fail; }
     v->st = v->fmt->streams[v->si];
+    if ((long long)v->st->codecpar->width * v->st->codecpar->height > VIDEO_MAX_PIXELS) { snprintf(why, why_n, "too big, use 1080p or smaller"); goto fail; }
     v->dec = avcodec_alloc_context3(codec);
     avcodec_parameters_to_context(v->dec, v->st->codecpar);
-    v->dec->thread_count = 0;
+    v->dec->thread_count = 4;
     v->dec->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
     if ((r = avcodec_open2(v->dec, codec, NULL)) < 0) { av_strerror(r, why, why_n); goto fail; }
     v->rot = get_rotation(v->st);
@@ -217,11 +239,17 @@ Video *video_open(const char *path, int w, int h, char *why, int why_n)
     v->frame_dur = fr.num ? av_q2d(av_inv_q(fr)) : 1.0 / 30;
     if (v->frame_dur <= 0 || v->frame_dur > 1) v->frame_dur = 1.0 / 30;
     v->last_t = -v->frame_dur;
+    v->due = -1e9;
+    v->live = 1;
     for (int i = 0; i < NSLOT; i++) if (!(v->slot[i] = malloc((size_t)w * h * 4))) goto nomem;
     if (!(v->tmp = malloc((size_t)w * h * 4))) goto nomem;
     double dur = v->fmt->duration > 0 ? v->fmt->duration / (double)AV_TIME_BASE : 0;
     snprintf(v->desc, sizeof(v->desc), "%s %dx%d %.2f fps %d:%02d%s%s", codec->name, v->dec->width, v->dec->height,
              1.0 / v->frame_dur, (int)dur / 60, (int)dur % 60, v->rot ? ", turned " : "", v->rot == 90 ? "90" : v->rot == 180 ? "180" : v->rot == 270 ? "270" : "");
+    if (from_half && dur > 1) {
+        int64_t st0 = v->st->start_time != AV_NOPTS_VALUE ? v->st->start_time : 0;
+        if (av_seek_frame(v->fmt, v->si, st0 + (int64_t)(dur / 2 / av_q2d(v->st->time_base)), AVSEEK_FLAG_BACKWARD) >= 0) v->first_pts = st0;
+    }
     pthread_mutex_init(&v->mu, NULL);
     pthread_cond_init(&v->cv, NULL);
     if (pthread_create(&v->th, NULL, run, v)) { snprintf(why, why_n, "no thread"); goto fail; }
@@ -239,6 +267,8 @@ int video_frame(Video *v, double t, int wait_ms, const uint8_t **rgba)
     int changed = 0;
     double until = now_s() + wait_ms / 1000.0;
     pthread_mutex_lock(&v->mu);
+    v->want = t;
+    v->live = wait_ms <= 0;
     for (;;) {
         int best = -1;
         for (int i = 0; i < NSLOT; i++)
@@ -272,6 +302,22 @@ int video_frame(Video *v, double t, int wait_ms, const uint8_t **rgba)
     return changed;
 }
 
+double video_lag(Video *v, double t)
+{
+    double lag = 0;
+    pthread_mutex_lock(&v->mu);
+    if (!v->failed) {
+        int later = 0;
+        for (int i = 0; i < NSLOT; i++) if (v->state[i] == QUEUED && v->pts[i] > t) later = 1;
+        double d = v->frame_dur > STEP ? v->frame_dur : STEP;
+        if (!later) lag = v->shown >= 0 ? t - v->pts[v->shown] - d : t;
+        if (lag < 0) lag = 0;
+    }
+    pthread_mutex_unlock(&v->mu);
+    return lag;
+}
+
+int video_failed(Video *v) { return v->failed; }
 double video_duration(Video *v) { return v->first_loop_len > 0 ? v->first_loop_len : v->fmt->duration > 0 ? v->fmt->duration / (double)AV_TIME_BASE : 0; }
 void video_describe(Video *v, char *b, int n) { snprintf(b, n, "%s", v->desc); }
 

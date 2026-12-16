@@ -17,6 +17,7 @@ static const char *HFS =
     "void main(){ float a = v_tc.x < 0.0 ? 1.0 : texture2D(u_font, v_tc).a;\n"
     "  gl_FragColor = vec4(v_col.rgb, v_col.a * a); }\n";
 
+#define FONT_EM 26.f        /* text size that draws the font at its own size */
 #define MAXV 24000
 typedef struct { float x, y, u, v, r, g, b, a; } V;
 static V vb[MAXV];
@@ -81,11 +82,11 @@ void hud_frame(float x, float y, float w, float h, float t, uint32_t c)
     hud_rect(x, y + t, t, h - 2 * t, c); hud_rect(x + w - t, y + t, t, h - 2 * t, c);
 }
 
-float hud_text_w(float size, const char *s) { return (float)strlen(s) * size * FONT_CW / FONT_CH; }
+float hud_text_w(float size, const char *s) { return (float)strlen(s) * size * FONT_CW / FONT_EM; }
 
 float hud_text(float x, float y, float size, uint32_t c, const char *s)
 {
-    float k = size / FONT_CH, x0 = x;
+    float k = size / FONT_EM, x0 = x;
     for (; *s; s++) {
         int i = (unsigned char)*s - 32;
         if (i < 0 || i > 94) i = '?' - 32;
