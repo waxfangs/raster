@@ -29,7 +29,7 @@ The picture runs through these processes, left to right:
   L2 / R2           less / more             MENU     its settings (one list)
   L1 / R1           previous / next clip    SELECT   hide the screen text
   Hold SELECT       its settings (same as MENU)
-  START             RESAMPLE: record what you see to clips/rs_001.mp4 (again to stop)
+  START             RESAMPLE: record the picture to recordings/rs_001.mp4 (again to stop)
   Hold START        CLIPS: choose another clip
   Hold L2 + R2      quit (hold MENU works too, if your Brick sends MENU)
 
@@ -54,6 +54,9 @@ If the picture goes black or stuck, a line on the screen says which process did 
 Pixel sort and mosh smear are made on the graphics chip, so they are close cousins of
 the real things: sorting creeps in over a few frames, and the smear follows the motion
 it finds between frames rather than breaking the video file.
+
+While recording, the screen shows only the picture and a red dot. SELECT brings the
+settings up and hides them again. None of the text is ever in the recording.
 
 Recordings are 640x480, 30 fps MPEG-4, no sound. Load one back with L1/R1 and
 process it again. A flash limiter keeps feedback from strobing (controls.cfg).

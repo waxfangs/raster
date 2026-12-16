@@ -14,9 +14,10 @@ raster: $(SRC) $(wildcard *.h)
 
 # the Brick Pro's own system: copy the Apps folder onto the SD card
 trimui: raster
-> rm -rf dist && mkdir -p dist/Apps/RASTER/clips
+> rm -rf dist && mkdir -p dist/Apps/RASTER/clips dist/Apps/RASTER/recordings
 > cp -r raster README.txt licenses trimui/launch.sh trimui/config.json trimui/icon.png trimui/controls.cfg dist/Apps/RASTER/
 > cp trimui/clips-readme.txt dist/Apps/RASTER/clips/README.txt
+> cp trimui/recordings-readme.txt dist/Apps/RASTER/recordings/README.txt
 > chmod +x dist/Apps/RASTER/raster dist/Apps/RASTER/launch.sh
 
 # every look, through the real shaders, without a screen (needs Mesa EGL)
