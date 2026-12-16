@@ -1,5 +1,6 @@
-/* RASTER - recording (see rec.h). MPEG-4 video in a fragmented MP4, so a recording
- * is still playable if the Brick is switched off before it's finished. */
+/* RASTER - recording (see rec.h). MPEG-4 video in an ordinary MP4, with the index
+ * moved to the front when the recording stops ("faststart"), because the Brick's own
+ * video player won't open fragmented MP4s. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -117,7 +118,7 @@ Rec *rec_start(const char *path, int w, int h, int fps, char *why, int why_n)
     r->st->time_base = r->enc->time_base;
     if ((e = avio_open(&r->oc->pb, path, AVIO_FLAG_WRITE)) < 0) { av_strerror(e, why, why_n); goto fail; }
     AVDictionary *opt = NULL;
-    av_dict_set(&opt, "movflags", "frag_keyframe+empty_moov+default_base_moof", 0);
+    av_dict_set(&opt, "movflags", "faststart", 0);   /* normal MP4; index moved to the front at the end */
     e = avformat_write_header(r->oc, &opt);
     av_dict_free(&opt);
     if (e < 0) { av_strerror(e, why, why_n); goto fail; }

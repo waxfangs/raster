@@ -26,7 +26,7 @@
 #include "log.h"
 #include "looks.h"
 
-#define VERSION "0.6.0"
+#define VERSION "0.6.1"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30
