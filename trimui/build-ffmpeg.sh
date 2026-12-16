@@ -4,7 +4,7 @@
 set -e
 cd "$(dirname "$0")/.."
 V=6.1.2
-docker run --rm -v "$PWD":/src -w /src debian:bullseye sh -c '
+docker run --rm -v "$PWD":/src -w /src public.ecr.aws/docker/library/debian:bullseye sh -c '
   rm -f /etc/apt/sources.list.d/*
   try() {
     printf "%s\n" "$@" > /etc/apt/sources.list

@@ -4,7 +4,7 @@
 # Needs third/ffmpeg-arm64 first (trimui/build-ffmpeg.sh).
 set -e
 cd "$(dirname "$0")/.."
-docker run --rm --platform linux/arm64 -v "$PWD":/src -w /src debian:bullseye sh -c '
+docker run --rm --platform linux/arm64 -v "$PWD":/src -w /src public.ecr.aws/docker/library/debian:bullseye sh -c '
   rm -f /etc/apt/sources.list.d/*
   try() {
     printf "%s\n" "$@" > /etc/apt/sources.list
