@@ -1,4 +1,4 @@
-RASTER 0.8 - a video processor for the TrimUI Brick Pro (unit 1)
+RASTER 0.9 - a video processor for the TrimUI Brick Pro (unit 1)
 
 INSTALLING: merge the Apps folder onto the SD card. If your computer or iPad asks to
 "Replace" the Apps folder, don't: that would delete your other apps and clips. Open
@@ -16,7 +16,7 @@ The picture runs through these processes, left to right:
   MIR  MIRROR    mirror a half or a quarter, or a kaleidoscope (2 to 16 slices)
   BND  BEND      the picture warps itself, by its edges, brightness, color, waves or noise
   KEY  KEY       clip B (chosen in CLIPS, or the next one), an echo, or the pattern, keyed in;
-                 blend modes; HOLD B freezes B's frame
+                 blend modes; HOLD B freezes B's frame. B FROM: B LOOP / B BOUNCE (see below)
   GLT  GLITCH    pixel sort, block shift, mosh smear, dither
   FBK  FEEDBACK  the last frame, turned and zoomed, keyed or mixed back in
   SCN  SCAN      Rutt-Etra scan lines pushed by brightness: across, down, grid or rings
@@ -47,6 +47,16 @@ only for the Brick's screen: recordings come out the same.
 
 CLIPS is the first screen, and nothing plays until you choose. Up / down picks, A opens,
   B goes back, Y makes a clip the second one (B) for KEY. From the visuals, hold START.
+
+B LOOP: two videos blended, without the Brick working twice as hard. KEY plays the first
+  4 seconds of clip B round and round from memory (a whole clip, if it's shorter), so
+  only one video is ever being read from the card. It plays live the first time through
+  while it learns those seconds; then LOOP shows next to B's name at the top. Choosing a
+  clip B with Y in CLIPS turns it on. In KEY's settings, B FROM picks: B LOOP (round and
+  round), B BOUNCE (there and back, so it never jumps), or CLIP B (the whole clip, live,
+  like before). B is kept at half size, a little softer than the main clip; it's mixed in,
+  so that suits it. BLEND picks how the two mix, KEY BY whether B's light or dark parts
+  show, L2 / R2 how much of B, the left stick where B sits.
 
 LOOKS (hold X): whole set-ups to start from. 100 places: 1-25 start as looks that come
   with RASTER, 26-100 are empty for yours. A uses a look. Y saves what you have now into

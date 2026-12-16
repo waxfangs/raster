@@ -163,5 +163,43 @@ int main(int argc, char **argv)
         printf("look %-14s brightness %ld\n", looks_name(L), sum / PROBE_N);
         if (sum < 8 * PROBE_N) { fprintf(stderr, "this look is black\n"); return 1; }
     }
+    /* KEY's B LOOP: clip B handed in at half size comes out full size, smoothly; a full-size
+     * B (CLIP B) or an ECHO in between still works, and B LOOP comes back after them */
+    {
+        Proc pr[PR_COUNT];
+        for (int p = 0; p < PR_COUNT; p++) { proc_default(p, &pr[p]); pr[p].on = 0; }
+        pr[PR_KEY].on = 1;
+        pr[PR_KEY].v[KEY_ROW_FROM] = KEY_FROM_LOOP;
+        pr[PR_KEY].v[KEY_ROW_BY] = 4;      /* NONE: all of B */
+        pr[PR_KEY].v[KEY_ROW_BLEND] = 0;   /* NORMAL */
+        pr[PR_KEY].amt = 1; pr[PR_KEY].px = pr[PR_KEY].py = 0;
+        uint8_t *half = malloc(W / 2 * H / 2 * 4), *full = malloc(W * H * 4), *out = malloc(W * H * 4);
+        for (int i = 0; i < W / 2 * H / 2; i++) {
+            int left = (i % (W / 2)) < W / 4;
+            half[i * 4] = left ? 20 : 230; half[i * 4 + 1] = left ? 40 : 210; half[i * 4 + 2] = left ? 220 : 30; half[i * 4 + 3] = 255;
+        }
+        for (int i = 0; i < W * H; i++) { full[i * 4] = 220; full[i * 4 + 1] = 30; full[i * 4 + 2] = 30; full[i * 4 + 3] = 255; }
+        int bad = 0;
+        #define PX(x, y, c) out[((y) * W + (x)) * 4 + (c)]
+        #define NEAR(x, y, r, g, b) (abs(PX(x, y, 0) - (r)) < 12 && abs(PX(x, y, 1) - (g)) < 12 && abs(PX(x, y, 2) - (b)) < 12)
+        for (int round = 0; round < 2; round++) {
+            if (!engine_source_b_half(half)) { fprintf(stderr, "B LOOP: no half-size texture\n"); return 1; }
+            engine_source_rgba(frames); engine_step(pr, 0, 1 / 30.f, 0, 0); engine_read(out);
+            if (!NEAR(100, 240, 20, 40, 220) || !NEAR(540, 240, 230, 210, 30)) { bad = 1; fprintf(stderr, "B LOOP %d: wrong colors (%d %d %d / %d %d %d)\n", round, PX(100, 240, 0), PX(100, 240, 1), PX(100, 240, 2), PX(540, 240, 0), PX(540, 240, 1), PX(540, 240, 2)); }
+            int mid = PX(320, 240, 0);
+            if (round == 0) printf("B LOOP edge: %d %d %d %d (smooth: between 20 and 230)\n", PX(318, 240, 0), PX(319, 240, 0), PX(320, 240, 0), PX(321, 240, 0));
+            if (mid <= 20 || mid >= 230) { bad = 1; fprintf(stderr, "B LOOP: the edge isn't smooth\n"); }
+            if (round == 0) save(argv[3], "key_bloop", 0);
+            /* full size (CLIP B), then an echo, then back to B LOOP */
+            pr[PR_KEY].v[KEY_ROW_FROM] = KEY_FROM_CLIPB;
+            engine_source_b_rgba(full); engine_step(pr, 0, 1 / 30.f, 0, 0); engine_read(out);
+            if (!NEAR(320, 240, 220, 30, 30)) { bad = 1; fprintf(stderr, "CLIP B after B LOOP: wrong (%d %d %d)\n", PX(320, 240, 0), PX(320, 240, 1), PX(320, 240, 2)); }
+            pr[PR_KEY].v[KEY_ROW_FROM] = KEY_FROM_ECHO;
+            engine_source_b_none(); engine_step(pr, 0, 1 / 30.f, 0, 0);
+            pr[PR_KEY].v[KEY_ROW_FROM] = round ? KEY_FROM_LOOP : KEY_FROM_BOUNCE;
+        }
+        printf("B LOOP: %s\n", bad ? "FAILED" : "good");
+        if (bad) return 1;
+    }
     return 0;
 }

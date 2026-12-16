@@ -12,6 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Test KEY's B LOOP
+        run: make blooptest && ./blooptest
       - name: Test every look through the real shaders (software graphics)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq libegl1 libgles2 libegl-mesa0 >/dev/null

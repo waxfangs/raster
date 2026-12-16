@@ -6,7 +6,7 @@ ifeq ($(shell uname -m),aarch64)
 CFLAGS += -mcpu=cortex-a53
 endif
 FF  ?= third/ffmpeg-arm64
-SRC  = main.c engine.c looks.c gl.c hud.c video.c rec.c snap.c log.c
+SRC  = main.c engine.c looks.c gl.c hud.c video.c rec.c snap.c log.c bloop.c
 FFLIBS = $(FF)/lib/libavformat.a $(FF)/lib/libavcodec.a $(FF)/lib/libswscale.a $(FF)/lib/libavutil.a
 
 raster: $(SRC) $(wildcard *.h)
@@ -25,7 +25,11 @@ trimui: raster
 enginetest: test/enginetest.c engine.c looks.c gl.c engine.h glmini.h
 > $(CC) -O2 -Wall -o $@ test/enginetest.c engine.c looks.c gl.c -ldl -lm
 
+# KEY's B LOOP on its own: filling, wrapping, bounce, memory
+blooptest: test/blooptest.c bloop.c bloop.h
+> $(CC) -O2 -Wall -Wextra -std=gnu99 -o $@ test/blooptest.c bloop.c -lm
+
 clean:
-> rm -rf raster dist enginetest
+> rm -rf raster dist enginetest blooptest
 
 .PHONY: trimui clean

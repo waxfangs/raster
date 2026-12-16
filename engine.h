@@ -67,7 +67,7 @@ void proc_rowtext(int p, const Proc *pr, int row, char *buf, int n);
 
 /* KEY's settings rows, for main.c (which feeds clip B) */
 enum { KEY_ROW_FROM, KEY_ROW_BY, KEY_ROW_BLEND, KEY_ROW_HOLD };
-enum { KEY_FROM_CLIPB, KEY_FROM_ECHO, KEY_FROM_PATTERN };
+enum { KEY_FROM_CLIPB, KEY_FROM_ECHO, KEY_FROM_PATTERN, KEY_FROM_LOOP, KEY_FROM_BOUNCE };   /* LOOP/BOUNCE: clip B's first seconds, from memory */
 
 int engine_init(int w, int h, int max_history);   /* 0 if the graphics chip can't */
 const char *engine_error(void);
@@ -75,6 +75,7 @@ int engine_history(void);                         /* frames of history it keeps 
 void engine_source_rgba(const uint8_t *rgba);     /* a new clip frame, w x h, top row first */
 void engine_source_pattern(float t);              /* no clip: a test picture */
 void engine_source_b_rgba(const uint8_t *rgba);   /* a new frame of clip B (for KEY) */
+int engine_source_b_half(const uint8_t *rgba);    /* ... or at half size (B LOOP); 0 if the chip can't */
 void engine_source_b_none(void);                  /* no clip B: KEY uses an echo instead */
 void engine_step(const Proc pr[PR_COUNT], float t, float dt, int flash_limit, int freeze_history);
 const Proc *engine_now(int p);                    /* a process as it was last used, with its wobble */

@@ -44,7 +44,7 @@ const ProcDef PROC_DEF[PR_COUNT] = {
         { "MOTION", ROW_CHOICE, 4, { "STILL", "SLOW", "MEDIUM", "FAST" } },
         WOBBLE_ROWS } },
     { "KEY", "KEY", "LEVEL", "SOFT", "B POSITION", 8, {
-        { "B FROM", ROW_CHOICE, 3, { "CLIP B", "ECHO", "PATTERN" } },
+        { "B FROM", ROW_CHOICE, 5, { "CLIP B", "ECHO", "PATTERN", "B LOOP", "B BOUNCE" } },
         { "KEY BY", ROW_CHOICE, 5, { "B LIGHT", "B DARK", "B COLOR", "PATTERN", "NONE" } },
         { "BLEND", ROW_CHOICE, 6, { "NORMAL", "ADD", "MULTIPLY", "SCREEN", "DIFFERENCE", "OVERLAY" } },
         { "HOLD B", ROW_CHOICE, 2, { "OFF", "ON" } },
@@ -626,6 +626,8 @@ static Target src, atlas, work[2], fbout[2], lim[2];
 static Target probe;
 static float src_luma = .5f, luma_fast = .5f, luma_slow = .5f, kick;   /* how the picture's brightness moves */
 static Target pat, bsrc, gbuf[2], gprev, motion[2], small[2];     /* PATTERN, clip B, GLITCH's memory */
+static Target bhalf;                  /* KEY's B LOOP: clip B at half size, made full size smoothly by the chip */
+static int b_is_half, bhalf_ok;
 static int W, H, tile_w, tile_h, cols, rows, cap, head = -1, count;
 static int small_cur;
 static int fb_cur, lim_cur, g_cur, b_loaded, b_have, g_last_mode = -1, frame_no;
@@ -751,6 +753,8 @@ int engine_init(int w, int h, int max_history)
     glDisable(GL_BLEND);
 
     if (!target(&src, W, H) || !target(&pat, W, H) || !target(&bsrc, W, H) || !target(&gprev, W, H)) return 0;
+    bhalf_ok = target(&bhalf, W / 2, H / 2);   /* (without it, B LOOP is made full size first) */
+    if (!bhalf_ok) err[0] = 0;
     for (int i = 0; i < 2; i++)
         if (!target(&work[i], W, H) || !target(&fbout[i], W, H) || !target(&lim[i], W, H) || !target(&gbuf[i], W, H)) return 0;
     /* mosh motion: one texel per 8x8 block, read back as hard blocks */
@@ -804,6 +808,19 @@ void engine_source_b_rgba(const uint8_t *rgba)
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     b_loaded = 1;
     b_have = 1;
+    b_is_half = 0;
+}
+
+int engine_source_b_half(const uint8_t *rgba)
+{
+    if (!bhalf_ok) return 0;
+    glBindTexture(GL_TEXTURE_2D, bhalf.tex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, W / 2, H / 2, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    b_loaded = 1;
+    b_have = 1;
+    b_is_half = 1;
+    return 1;
 }
 
 void engine_source_b_none(void) { b_loaded = 0; }
@@ -1002,7 +1019,7 @@ void engine_step(const Proc set[PR_COUNT], float t, float dt, int flash_limit, i
 
     if (kp->on) {
         int from = (int)kp->v[KEY_ROW_FROM], hold = (int)kp->v[KEY_ROW_HOLD];
-        GLuint b = bsrc.tex;
+        GLuint b = b_is_half ? bhalf.tex : bsrc.tex;
         if (from == KEY_FROM_PATTERN) b = pat.tex;
         else if ((from == KEY_FROM_ECHO || !b_loaded) && (!hold || !b_have)) {   /* (HOLD needs a picture to hold first) */
             /* ECHO: the clip about two seconds ago (or as far back as the history goes) */
@@ -1014,7 +1031,9 @@ void engine_step(const Proc set[PR_COUNT], float t, float dt, int flash_limit, i
             glUniform2f(U("u_cell"), (float)(i % cols), (float)(i / cols));
             glUniform2f(U("u_inset"), .5f / tile_w, .5f / tile_h);
             draw_full(&bsrc);
+            b = bsrc.tex;
             b_have = count > 1;
+            b_is_half = 0;
         }
         use(P_KEY);
         tex(0, "u_in", in);

@@ -26,8 +26,9 @@
 #include "log.h"
 #include "looks.h"
 #include "snap.h"
+#include "bloop.h"
 
-#define VERSION "0.8.0"
+#define VERSION "0.9.0"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30
@@ -88,6 +89,9 @@ static double clipb_t;
 static int vidb_failed, vidb_got;
 static char clipb_name[256];
 static char b_pick[256];                      /* clip B chosen in CLIPS ("": the next one in the list) */
+static BLoop *bl;                             /* B LOOP / B BOUNCE: clip B's first seconds, kept in memory */
+static double bl_t;                           /* where in that loop */
+static int bl_failed;                         /* no memory for it: clip B plays live instead */
 static int browse, brow_row;                  /* the CLIPS screen */
 static int slow_told;
 
@@ -266,6 +270,9 @@ static void close_b(void)
 {
     video_close(vidb);
     vidb = NULL;
+    bloop_free(bl);
+    bl = NULL;
+    bl_failed = 0;
     engine_source_b_none();
 }
 
@@ -454,10 +461,10 @@ static void browse_press(int b)
         vidb_failed = 0;
         if (!strcmp(b_pick, clip[brow_row])) { b_pick[0] = 0; pr[PR_KEY].on = 0; say("Clip B off"); break; }
         snprintf(b_pick, sizeof(b_pick), "%s", clip[brow_row]);
-        pr[PR_KEY].v[KEY_ROW_FROM] = KEY_FROM_CLIPB;
+        if ((int)pr[PR_KEY].v[KEY_ROW_FROM] != KEY_FROM_BOUNCE) pr[PR_KEY].v[KEY_ROW_FROM] = KEY_FROM_LOOP;
         pr[PR_KEY].v[KEY_ROW_HOLD] = 0;
         pr[PR_KEY].on = 1;
-        say("Clip B chosen: KEY mixes it in");
+        say("Clip B chosen: KEY mixes in a loop of it");
         break;
     }
 }
@@ -1390,17 +1397,20 @@ static void draw_hud(int sw, int sh, double now, float fps)
             T(x + 6, 11, 24, 0x0b0b0cff, "A");
             x += 36;
             float room = W - x - 150 - (rec ? 180 : 0) - (frozen ? 124 : 0) - (morph_on ? 172 : 0) - (loop_state ? 104 : 0);
-            if (vidb) room = room / 2 - 40;
+            int has_b = vidb || bl;
+            if (has_b) room = room / 2 - 40;
             snprintf(b, sizeof(b), "%.100s", nm(clip[cur_clip])); fit(b, 22, room);
             x += T(x, 11, 22, C_TEXT, b) + 24;
-            if (vidb) {
+            if (has_b) {
                 int hold = pr[PR_KEY].v[KEY_ROW_HOLD] >= 1;
+                const char *tag = hold ? "HELD" : !bloop_ready(bl) ? NULL
+                                : (int)pr[PR_KEY].v[KEY_ROW_FROM] == KEY_FROM_BOUNCE ? "BOUNCE" : "LOOP";
                 R(x, 11, 26, 26, C_AMBER);
                 T(x + 6, 11, 24, 0x0b0b0cff, "B");
-                snprintf(b, sizeof(b), "%.100s", clipb_name); fit(b, 22, room - (hold ? 70 : 0));
+                snprintf(b, sizeof(b), "%.100s", clipb_name); fit(b, 22, room - (tag ? 14 * (int)strlen(tag) + 14 : 0));
                 x += 36;
                 x += T(x, 11, 22, C_TEXT, b);
-                if (hold) T(x + 12, 11, 22, C_AMBER, "HELD");
+                if (tag) T(x + 12, 11, 22, C_AMBER, tag);
             }
         } else T(x, 11, 22, C_DIM, "TEST PICTURE");
         float rx = W - 16;
@@ -1854,17 +1864,43 @@ int main(int argc, char **argv)
                     if (!rec && clip_t > .5 && !slow_told) { slow_told = 1; say("Heavy clip: plays slow here, records at full speed"); nlog("heavy clip: can't decode it in real time"); }
                 }
             } else engine_source_pattern((float)now);
-            /* clip B, only while KEY is using it */
-            int want_b = pr[PR_KEY].on && (int)pr[PR_KEY].v[KEY_ROW_FROM] == KEY_FROM_CLIPB;
-            if (want_b && !vidb) open_b();
-            if (!want_b && vidb) close_b();
-            if (vidb && (!(int)pr[PR_KEY].v[KEY_ROW_HOLD] || !vidb_got)) {   /* (HOLD needs one picture first) */
+            /* clip B, only while KEY is using it: live (CLIP B), or its first seconds played
+             * round from memory (B LOOP, B BOUNCE), so only one video is decoded at a time.
+             * The loop fills while clip B plays live the first time through. */
+            int bfrom = (int)pr[PR_KEY].v[KEY_ROW_FROM], hold_b = (int)pr[PR_KEY].v[KEY_ROW_HOLD];
+            int want_loop = pr[PR_KEY].on && (bfrom == KEY_FROM_LOOP || bfrom == KEY_FROM_BOUNCE);
+            int want_b = want_loop || (pr[PR_KEY].on && bfrom == KEY_FROM_CLIPB);
+            if (!want_b && (vidb || bl)) close_b();
+            if (!want_loop && bl) close_b();                       /* back to CLIP B: live, from the start */
+            if (want_b && !vidb && !bloop_ready(bl)) open_b();
+            if (want_loop && vidb && !bl && !bl_failed) {
+                bl = bloop_new(PW, PH, BLOOP_SECONDS, BLOOP_MAX_FRAMES);
+                bl_t = 0;
+                if (!bl) { bl_failed = 1; nlog("clip B loop: no memory, playing it live"); say("No room for B LOOP: clip B plays live"); }
+            }
+            if (vidb && (!hold_b || !vidb_got)) {   /* (HOLD needs one picture first) */
                 const uint8_t *px;
                 if (!frozen) clipb_t += sdt;
-                if (video_frame(vidb, clipb_t, rec ? 1000 : 0, &px) && px) { engine_source_b_rgba(px); vidb_got = 1; }
-                double lag = video_lag(vidb, clipb_t);
-                if (lag > (rec ? .01 : .4)) clipb_t -= lag;
-                if (video_failed(vidb)) { close_b(); vidb_failed = 1; say("Clip B is damaged: using an echo instead"); }
+                if (video_frame(vidb, clipb_t, rec ? 1000 : 0, &px) && px) {
+                    engine_source_b_rgba(px); vidb_got = 1;
+                    if (bl && bloop_add(bl, px, video_pos(vidb))) {
+                        video_close(vidb);                         /* the loop is whole: no more decoding for B */
+                        vidb = NULL;
+                        bl_t = bloop_length(bl);                   /* carry on from where live B was: the start again */
+                        nlog("clip B loop: %d pictures, %.2f s", bloop_frames(bl), bloop_length(bl));
+                    }
+                }
+                if (vidb) {
+                    double lag = video_lag(vidb, clipb_t);
+                    if (lag > (rec ? .01 : .4)) clipb_t -= lag;
+                    if (video_failed(vidb)) { close_b(); vidb_failed = 1; say("Clip B is damaged: using an echo instead"); }
+                }
+            }
+            if (!vidb && bloop_ready(bl)) {
+                int ch = 0;
+                if (!frozen && !hold_b) bl_t += sdt;
+                const uint8_t *h = bloop_frame(bl, bl_t, bfrom == KEY_FROM_BOUNCE, &ch);
+                if (h && ch && !engine_source_b_half(h)) engine_source_b_rgba(bloop_full(bl, h));
             }
             loop_tick(sdt);
             note_effects();
