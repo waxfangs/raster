@@ -64,7 +64,8 @@ process it again. A flash limiter keeps feedback from strobing (controls.cfg).
 If MENU does nothing: raster-log.txt lists every button you press ("input: ...").
 Find the line for MENU and put its number in controls.cfg as raw_menu.
 
-If something goes wrong, raster-log.txt and launch-log.txt in this folder say what.
+If something goes wrong, raster-log.txt and launch-log.txt in this folder say what. The
+ones from the time before are kept as raster-log-last-time.txt and launch-log-last-time.txt.
 
 Uses FFmpeg (LGPL 2.1, licenses/FFmpeg-LGPL-2.1.txt), built from source by
 trimui/build-ffmpeg.sh, and DejaVu Sans Mono (licenses/DejaVu.txt).

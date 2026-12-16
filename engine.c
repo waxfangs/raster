@@ -492,25 +492,33 @@ static const char *FS_BLOCK =
     "  gl_FragColor = vec4(texture2D(u_in, fract(uv + f)).r, texture2D(u_in, uv).g, texture2D(u_in, fract(uv - f)).b, 1.0);\n"
     "}\n";
 
-/* GLITCH, mosh smear, part 1: which way each 8x8 block moved since the last frame
- * (written into a small texture, 0.5 = still) */
+/* GLITCH, mosh smear, part 1: which way each 8x8 block moved since the last frame (0.5 =
+ * still). Done as five light passes over quarter-size pictures, each trying five places and
+ * keeping the best so far (x, y, and how far off it was): the one big loop this used to be
+ * was too much for the Brick's graphics chip. No loops or arrays here, on purpose. */
 static const char *FS_MOTION =
-    "uniform sampler2D u_cur, u_prev;\n"
+    "uniform sampler2D u_cur, u_prev, u_best;\n"
     "uniform vec2 u_px;\n"
-    "uniform float u_stepd;\n"
+    "uniform float u_stepd, u_row;\n"
+    "float off(vec4 c, vec2 d){\n"
+    "  vec2 p = v_uv + d * u_px, r = u_px * 2.0;\n"
+    "  vec4 o = vec4(luma(texture2D(u_prev, p + vec2(-r.x, -r.y)).rgb), luma(texture2D(u_prev, p + vec2(r.x, -r.y)).rgb),\n"
+    "                luma(texture2D(u_prev, p + vec2(-r.x, r.y)).rgb), luma(texture2D(u_prev, p + r).rgb));\n"
+    "  return dot(abs(c - o), vec4(0.25)) + length(d) * 0.0025;\n"
+    "}\n"
     "void main(){\n"
-    "  float c[16];\n"
-    "  for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++)\n"
-    "    c[y * 4 + x] = luma(texture2D(u_cur, v_uv + (vec2(float(x), float(y)) * 2.0 - 3.0) * u_px).rgb);\n"
-    "  float best = 1e9; vec2 bv = vec2(0.0);\n"
-    "  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {\n"
-    "    vec2 d = vec2(float(i), float(j)) * u_stepd;\n"
-    "    float sad = length(d) * 0.01;\n"
-    "    for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++)\n"
-    "      sad += abs(c[y * 4 + x] - luma(texture2D(u_prev, v_uv + ((vec2(float(x), float(y)) * 2.0 - 3.0) + d) * u_px).rgb));\n"
-    "    if (sad < best) { best = sad; bv = d; }\n"
-    "  }\n"
-    "  gl_FragColor = vec4(clamp(bv / 40.0 + 0.5, 0.0, 1.0), 0.0, 1.0);\n"
+    "  vec2 r = u_px * 2.0;\n"
+    "  vec4 c = vec4(luma(texture2D(u_cur, v_uv + vec2(-r.x, -r.y)).rgb), luma(texture2D(u_cur, v_uv + vec2(r.x, -r.y)).rgb),\n"
+    "                luma(texture2D(u_cur, v_uv + vec2(-r.x, r.y)).rgb), luma(texture2D(u_cur, v_uv + r).rgb));\n"
+    "  vec3 b = texture2D(u_best, v_uv).rgb;\n"
+    "  float y = u_row * u_stepd, s;\n"
+    "  vec2 d;\n"
+    "  d = vec2(0.0, y);              s = off(c, d); if (s < b.z) b = vec3(d / 40.0 + 0.5, s);\n"
+    "  d = vec2(-u_stepd, y);         s = off(c, d); if (s < b.z) b = vec3(d / 40.0 + 0.5, s);\n"
+    "  d = vec2(u_stepd, y);          s = off(c, d); if (s < b.z) b = vec3(d / 40.0 + 0.5, s);\n"
+    "  d = vec2(-2.0 * u_stepd, y);   s = off(c, d); if (s < b.z) b = vec3(d / 40.0 + 0.5, s);\n"
+    "  d = vec2(2.0 * u_stepd, y);    s = off(c, d); if (s < b.z) b = vec3(d / 40.0 + 0.5, s);\n"
+    "  gl_FragColor = vec4(clamp(b, 0.0, 1.0), 1.0);\n"
     "}\n";
 
 /* GLITCH, mosh smear, part 2: the old picture is dragged along that motion, and the
@@ -611,8 +619,9 @@ static GLuint quad;
 static Target src, atlas, work[2], fbout[2], lim[2];
 static Target probe;
 static float src_luma = .5f, luma_fast = .5f, luma_slow = .5f, kick;   /* how the picture's brightness moves */
-static Target pat, bsrc, gbuf[2], gprev, motion;     /* PATTERN, clip B, GLITCH's memory */
+static Target pat, bsrc, gbuf[2], gprev, motion[2], small[2];     /* PATTERN, clip B, GLITCH's memory */
 static int W, H, tile_w, tile_h, cols, rows, cap, head = -1, count;
+static int small_cur;
 static int fb_cur, lim_cur, g_cur, b_loaded, b_have, g_last_mode = -1, frame_no;
 static GLuint final_tex;
 static float lfo_ph[PR_COUNT], lfo_noise[PR_COUNT][2], bend_tm, cyc, pat_tm, geo_spin, mir_spin, glt_tm;
@@ -739,10 +748,12 @@ int engine_init(int w, int h, int max_history)
     for (int i = 0; i < 2; i++)
         if (!target(&work[i], W, H) || !target(&fbout[i], W, H) || !target(&lim[i], W, H) || !target(&gbuf[i], W, H)) return 0;
     /* mosh motion: one texel per 8x8 block, read back as hard blocks */
-    if (!target(&motion, (W + 7) / 8, (H + 7) / 8)) return 0;
-    glBindTexture(GL_TEXTURE_2D, motion.tex);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    for (int i = 0; i < 2; i++) {
+        if (!target(&motion[i], (W + 7) / 8, (H + 7) / 8) || !target(&small[i], W / 4, H / 4)) return 0;
+        glBindTexture(GL_TEXTURE_2D, motion[i].tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    }
     if (!target(&probe, 16, 24)) return 0;
     /* pixel sort compares exact neighbors */
     for (int i = 0; i < 2; i++) {
@@ -1018,7 +1029,7 @@ void engine_step(const Proc set[PR_COUNT], float t, float dt, int flash_limit, i
         int mode = (int)p->v[0] & 3, dir = (int)p->v[1] & 3, size = (int)p->v[2] % 3;
         float ax = dir < 2 ? 1.f : 0.f, ay = 1.f - ax, sign = (dir & 1) ? -1.f : 1.f;
         GLuint gout = in;
-        if (mode != g_last_mode) { copy_to(&gbuf[g_cur], in); copy_to(&gprev, in); }   /* start fresh */
+        if (mode != g_last_mode) { copy_to(&gbuf[g_cur], in); copy_to(&small[0], in); copy_to(&small[1], in); }   /* start fresh */
         if (mode == 0) {
             /* keep some of the last sorted picture (LENGTH), then sort a few steps */
             use(P_MIX);
@@ -1056,23 +1067,34 @@ void engine_step(const Proc set[PR_COUNT], float t, float dt, int flash_limit, i
             gout = work[wi].tex;
         } else if (mode == 2) {
             static const float st[3] = { 2, 4, 7 };
-            use(P_MOTION);
-            tex(0, "u_cur", in);
-            tex(1, "u_prev", gprev.tex);
-            glUniform2f(U("u_px"), 1.f / W, 1.f / H);
-            glUniform1f(U("u_stepd"), st[size]);
-            draw_full(&motion);
+            static const float row[5] = { 0, -1, 1, -2, 2 };     /* nearest first: no movement wins a tie */
+            small_cur ^= 1;
+            copy_to(&small[small_cur], in);
+            glBindFramebuffer(GL_FRAMEBUFFER, motion[0].fbo);
+            glClearColor(.5f, .5f, 1, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            int mv = 0;
+            for (int k = 0; k < 5; k++) {
+                use(P_MOTION);
+                tex(0, "u_cur", small[small_cur].tex);
+                tex(1, "u_prev", small[small_cur ^ 1].tex);
+                tex(2, "u_best", motion[mv].tex);
+                glUniform2f(U("u_px"), 1.f / W, 1.f / H);
+                glUniform1f(U("u_stepd"), st[size]);
+                glUniform1f(U("u_row"), row[k]);
+                mv ^= 1;
+                draw_full(&motion[mv]);
+            }
             use(P_MOSH);
             tex(0, "u_in", in);
             tex(1, "u_stale", gbuf[g_cur].tex);
-            tex(2, "u_mv", motion.tex);
+            tex(2, "u_mv", motion[mv].tex);
             glUniform2f(U("u_px"), 1.f / W, 1.f / H);
             glUniform1f(U("u_gain"), .5f + p->y * 2.5f);
             float r = 1.f - wx[PR_GLT];
             glUniform1f(U("u_refresh"), .004f + r * r * .3f);
             g_cur ^= 1;
             draw_full(&gbuf[g_cur]);
-            copy_to(&gprev, in);
             gout = gbuf[g_cur].tex;
         } else {
             use(P_DITHER);
@@ -1089,7 +1111,7 @@ void engine_step(const Proc set[PR_COUNT], float t, float dt, int flash_limit, i
         if (p->amt < .999f) {
             Target *o = gout == work[wi].tex ? &work[wi ^ 1] : &work[wi];
             if (o->tex == in) {   /* never draw over what we read */
-                copy_to(&gprev, in);   /* (only mosh needs gprev, and it's fresh) */
+                copy_to(&gprev, in);   
                 in = gprev.tex;
             }
             use(P_MIX);

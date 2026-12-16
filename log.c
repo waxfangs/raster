@@ -1,6 +1,7 @@
 /* RASTER - log file */
 #include <stdio.h>
 #include <stdarg.h>
+#include <unistd.h>
 #include "log.h"
 
 static FILE *lf;
@@ -24,5 +25,8 @@ void nlog(const char *fmt, ...)
     fflush(stdout);
     va_end(ap);
 }
+
+/* make sure it's on the card, in case what comes next freezes the whole Brick */
+void nlog_safe(void) { if (lf) fsync(fileno(lf)); }
 
 void nlog_close(void) { if (lf) { fclose(lf); lf = NULL; } }

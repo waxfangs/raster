@@ -5,6 +5,7 @@
 
 void nlog_open(const char *path);
 void nlog(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void nlog_safe(void);
 void nlog_close(void);
 
 #endif

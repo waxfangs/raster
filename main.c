@@ -24,7 +24,7 @@
 #include "log.h"
 #include "looks.h"
 
-#define VERSION "0.5.1"
+#define VERSION "0.5.2"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30
@@ -1209,6 +1209,24 @@ static void test_tick(int frame, int sw, int sh)
 }
 #endif
 
+/* the first time an effect is used in each mode, the log says so BEFORE it's drawn: if the
+ * Brick's graphics stop there, the last line names the one that did it */
+static void note_effects(void)
+{
+    static unsigned seen[PR_COUNT];
+    int wrote = 0;
+    for (int p = 0; p < PR_COUNT; p++) {
+        unsigned bit = 1u << ((int)pr[p].v[0] & 31);
+        if (!pr[p].on || (seen[p] & bit)) continue;
+        seen[p] |= bit;
+        char t[48];
+        proc_rowtext(p, &pr[p], 0, t, sizeof(t));
+        nlog("about to use: %s, %s", PROC_DEF[p].name, t);
+        wrote = 1;
+    }
+    if (wrote) nlog_safe();
+}
+
 /* ---------- main ---------- */
 
 static void *gl_getproc(const char *n) { return SDL_GL_GetProcAddress(n); }
@@ -1428,6 +1446,7 @@ int main(int argc, char **argv)
                 if (lag > (rec ? .01 : .4)) clipb_t -= lag;
                 if (video_failed(vidb)) { close_b(); vidb_failed = 1; say("Clip B is damaged: using an echo instead"); }
             }
+            note_effects();
             engine_step(pr, (float)now, (float)sdt, flash_limit, frozen);
             steps++;
             if (rec) {

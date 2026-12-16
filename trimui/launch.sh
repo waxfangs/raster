@@ -8,6 +8,8 @@ export LD_LIBRARY_PATH="$DIR/lib:/usr/trimui/lib:/usr/lib:$LD_LIBRARY_PATH"
 export HOME="$DIR"
 chmod +x ./raster 2>/dev/null
 mkdir -p clips recordings
+# Keep the logs from last time too: after a crash, that's where the answer is.
+for l in raster-log launch-log; do [ -f $l.txt ] && mv -f $l.txt $l-last-time.txt; done
 
 
 # SKIFF or GRAFT already know this pad's buttons? Borrow them.
