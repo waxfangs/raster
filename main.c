@@ -27,7 +27,7 @@
 #include "looks.h"
 #include "snap.h"
 
-#define VERSION "0.7.0"
+#define VERSION "0.8.0"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30
@@ -802,6 +802,67 @@ static void snap_take(const uint8_t *rgba)
 
 static void snap_press(void) { if (!browse) snap_want = 1; }
 
+/* ---------- SURPRISE: a whole new set-up at once ---------- */
+
+/* SELECT+Y. Two to four processes, random modes and settings, kept in ranges that leave
+ * the picture visible (the flash limiter still applies). The clip's speed is left alone,
+ * and KEY stays out (it needs clip B). Hold Y undoes it. During a MORPH it becomes the
+ * look the left stick slides toward. */
+static float frange(float a, float b) { return a + (b - a) * frand(); }
+
+static void surprise_into(Proc out[PR_COUNT])
+{
+    static const int pick[] = { PR_TIME, PR_PAT, PR_GEO, PR_MIR, PR_BEND, PR_GLT, PR_FEED, PR_SCAN, PR_COLOR };
+    const int np = (int)(sizeof(pick) / sizeof(pick[0]));
+    int chosen[PR_COUNT] = { 0 }, want = 2 + rand() % 3;
+    while (want > 0) { int q = pick[rand() % np]; if (!chosen[q]) { chosen[q] = 1; want--; } }
+    for (int p = 0; p < PR_COUNT; p++) {
+        if (p == PR_CLIP) continue;
+        Proc *o = &out[p];
+        proc_default(p, o);
+        if (!chosen[p]) { o->on = 0; continue; }
+        const ProcDef *d = &PROC_DEF[p];
+        o->on = 1;
+        o->x = frange(.15f, .85f); o->y = frange(.15f, .85f);
+        o->px = frange(-.3f, .3f); o->py = frange(-.3f, .3f);
+        o->amt = frange(.55f, p == PR_FEED ? .85f : 1);
+        for (int r = 0; r < ROW_WOBBLE(d); r++) {
+            if (d->row[r].type == ROW_LEVEL) { o->v[r] = frange(.2f, .8f); continue; }
+            int c = rand() % d->row[r].n;
+            if (p == PR_PAT && r == 1 && c == 2) c = 0;                         /* not MATTE ONLY: that shows nothing */
+            if (p == PR_GEO && !strcmp(d->row[r].label, "EDGES") && c == 3) c = 0;   /* no black edges */
+            o->v[r] = (float)c;
+        }
+        if (frand() < .4f) {             /* sometimes it moves by itself: slow or medium, smooth or drifting */
+            o->v[ROW_WOBBLE(d)] = (float)(1 + rand() % 2);
+            o->v[ROW_WSHAPE(d)] = rand() % 2 ? 3 : 0;
+            o->v[ROW_WMOVES(d)] = (float)(rand() % 4);
+            o->v[ROW_WFROM(d)] = (float)(rand() % 3);
+        }
+    }
+}
+
+static void surprise(void)
+{
+    undo_keep();
+    if (morph_on) {
+        surprise_into(morph_b);
+        morph_b[PR_CLIP] = morph_a[PR_CLIP];
+        snprintf(morph_name, sizeof(morph_name), "SURPRISE");
+        morph_apply();
+        say("Morphing toward a surprise: push the left stick");
+        return;
+    }
+    if (loop_state == LOOP_PLAY) loop_state = LOOP_OFF;
+    surprise_into(pr);
+    hint[0] = 0;
+    char b[96] = "Surprise:";
+    for (int p = 0; p < PR_COUNT; p++)
+        if (pr[p].on && p != PR_CLIP && strlen(b) + 5 < sizeof(b)) { strcat(b, " "); strcat(b, PROC_DEF[p].code); }
+    nlog("%s", b);
+    say("%s  (hold Y: undo, LOOKS Y: keep)", b);
+}
+
 /* ---------- buttons ---------- */
 
 static void change_row(int dir)
@@ -852,6 +913,7 @@ static void press(int b)
         case B_A: select_used = 1; loop_press(); return;
         case B_B: select_used = 1; morph_end(); return;
         case B_X: select_used = x_used = 1; snap_press(); return;
+        case B_Y: select_used = y_used = 1; surprise(); return;
         }
     }
     const ProcDef *d = &PROC_DEF[sel];
@@ -1108,7 +1170,7 @@ static void hands(float dt)
         look_row = (look_row + looks_count() + (dirb == B_UP ? -1 : 1)) % looks_count();
     }
     static double undo_next;
-    if (!browse && !looks_open && held[B_Y] && now - held_since[B_Y] > .6 && (!y_used || now > undo_next)) {   /* hold Y: undo, and again */
+    if (!browse && !looks_open && !held[B_SELECT] && held[B_Y] && now - held_since[B_Y] > .6 && (!y_used || now > undo_next)) {   /* hold Y: undo, and again */
         y_used = 1;
         undo_next = now + .7;
         undo();
@@ -1435,7 +1497,7 @@ static void draw_hud(int sw, int sh, double now, float fps)
                   loop_state == LOOP_LEARN ? 0xff5a4e70u : 0x3fd8c870u);
         R(bxp + 5 + p->x * 64 - 5, byp + 5 + (1 - p->y) * 64 - 5, 10, 10, C_AMBER);
 
-        T(16, 768 - 30, 13.5f, 0xa3a19aff, "A on  B reset  X freeze/LOOKS  Y nudge/UNDO  U/D mode  L1/R1 clip  START rec/CLIPS  SEL hide/SETTINGS  SEL+A loop  R3 snap  L2+R2 QUIT");
+        T(16, 768 - 30, 13, 0xa3a19aff, "A on  B reset  X freeze/LOOKS  Y nudge/UNDO  U/D mode  L1/R1 clip  START rec/CLIPS  SEL hide/SETTINGS  SEL+A loop  SEL+Y surprise  R3 snap");
 
         if (menu_open) {
             float mx = W - 470, my = 60, mw = 454, mh = y0 - 74;

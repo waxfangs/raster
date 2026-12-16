@@ -1,4 +1,4 @@
-RASTER 0.7 - a video processor for the TrimUI Brick Pro (unit 1)
+RASTER 0.8 - a video processor for the TrimUI Brick Pro (unit 1)
 
 INSTALLING: merge the Apps folder onto the SD card. If your computer or iPad asks to
 "Replace" the Apps folder, don't: that would delete your other apps and clips. Open
@@ -33,6 +33,7 @@ The picture runs through these processes, left to right:
   Click right stick SNAPSHOT: save the picture to snapshots/snap_001.png (SELECT + X too)
   SELECT + A        LOOP: learn your stick moves, then play them back (see below)
   SELECT + B        end a MORPH
+  SELECT + Y        SURPRISE: a whole new set-up (hold Y to undo, save it in LOOKS)
   Hold START        CLIPS: choose another clip
   Hold L2 + R2      quit (hold MENU works too, if your Brick sends MENU)
 
