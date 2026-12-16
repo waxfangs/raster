@@ -1,7 +1,7 @@
 /* RASTER - a video processor for the TrimUI Brick Pro.
- * Proof 1: play clips from the SD card through a chain of four processes
- * (TIME, BEND, FEEDBACK, COLOR), steer them with the sticks, and RESAMPLE:
- * record the result as a new clip that can be processed again. */
+ * Play clips from the SD card through a chain of ten processes, steer them with the
+ * sticks, and RESAMPLE: record the result as a new clip that can be processed again.
+ * KEY can bring in a second clip (B). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,7 +21,7 @@
 #include "rec.h"
 #include "log.h"
 
-#define VERSION "0.1.0"
+#define VERSION "0.2.0"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30
@@ -72,6 +72,16 @@ static Rec *rec;
 static char rec_name[64];
 static double rec_t0;
 
+/* clip B, for KEY: the next clip in the folder (or the same clip, half-way through) */
+static Video *vidb;
+static double clipb_t;
+static int vidb_failed;
+
+/* every button the Brick sends, written to raster-log.txt, so missing buttons can be found */
+static int input_logged;
+#define INPUT_LOG_MAX 400
+static int menu_unbound, select_used, quit_warned;
+
 static void on_signal(int s) { (void)s; running = 0; }
 
 static void say(const char *fmt, ...)
@@ -84,6 +94,17 @@ static void say(const char *fmt, ...)
 }
 
 static float clampf(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
+
+static void input_log(const char *fmt, ...)
+{
+    if (input_logged >= INPUT_LOG_MAX) return;
+    char b[160];
+    va_list ap; va_start(ap, fmt);
+    vsnprintf(b, sizeof(b), fmt, ap);
+    va_end(ap);
+    nlog("input: %s", b);
+    if (++input_logged == INPUT_LOG_MAX) nlog("input: (that's enough, no more input logged this time)");
+}
 static float frand(void) { return (float)rand() / (float)RAND_MAX; }
 
 /* ---------- settings ---------- */
@@ -164,9 +185,31 @@ static void scan_clips(void)
     for (int i = 0; i < nclips; i++) if (!strcmp(clip[i], keep)) cur_clip = i;
 }
 
+static void close_b(void)
+{
+    video_close(vidb);
+    vidb = NULL;
+    engine_source_b_none();
+}
+
+/* KEY wants clip B: open the clip after the current one (or this one again, half-way in) */
+static void open_b(void)
+{
+    if (vidb || vidb_failed || !nclips || cur_clip < 0) return;
+    int k = (cur_clip + 1) % nclips;
+    char path[600], why[200] = "";
+    snprintf(path, sizeof(path), "%s/%s", clips_dir, clip[k]);
+    vidb = video_open(path, PW, PH, why, sizeof(why));
+    if (!vidb) { vidb_failed = 1; nlog("clip B %s: can't play: %s", clip[k], why); say("Clip B: can't play %s", clip[k]); return; }
+    clipb_t = k == cur_clip ? video_duration(vidb) / 2 : 0;
+    nlog("clip B: %s", clip[k]);
+}
+
 static void open_clip(int i, int dir)
 {
     if (!nclips) return;
+    close_b();
+    vidb_failed = 0;
     for (int tries = 0; tries < nclips; tries++, i += dir) {
         int k = ((i % nclips) + nclips) % nclips;
         video_close(vid);
@@ -264,7 +307,7 @@ static void press(int b)
     case B_L1: if (nclips) open_clip(cur_clip - 1, -1); break;
     case B_R1: if (nclips) open_clip(cur_clip + 1, 1); break;
     case B_START: rec_toggle(); break;
-    case B_SELECT: hud_on = !hud_on; break;
+    case B_SELECT: select_used = 0; break;     /* tap: hide the text; hold: settings (see hands) */
     }
 }
 
@@ -274,6 +317,8 @@ static void release(int b)
     if (b == B_MENU && held[b]) {
         if (clock_now() - held_since[b] < 1.2) { menu_open = !menu_open; if (menu_row >= PROC_DEF[sel].nrows) menu_row = 0; }
     }
+    if (b == B_SELECT && held[b] && !select_used) hud_on = !hud_on;
+    if ((b == B_L2 || b == B_R2) && quit_warned) { quit_warned = 0; toast[0] = 0; }
     held[b] = 0;
 }
 
@@ -292,6 +337,7 @@ static int key_to_btn(SDL_Keycode k)
     case SDLK_z: return B_A; case SDLK_x: return B_B; case SDLK_a: return B_X; case SDLK_s: return B_Y;
     case SDLK_q: return B_L1; case SDLK_w: return B_R1; case SDLK_1: return B_L2; case SDLK_2: return B_R2;
     case SDLK_RETURN: return B_START; case SDLK_BACKSPACE: return B_SELECT; case SDLK_m: return B_MENU;
+    case SDLK_MENU: case SDLK_HOME: case SDLK_AC_HOME: return B_MENU;
     case SDLK_ESCAPE: running = 0; return -1;
     }
     return -1;
@@ -317,6 +363,19 @@ static int cbutton_to_btn(int cb)
     return -1;
 }
 
+
+/* MENU through a mapped pad: if the mapping has no guide button, use joystick button
+ * raw_menu instead, but only if the mapping doesn't already use that button for something */
+static int pad_menu_unbound(SDL_GameController *pad)
+{
+    if (SDL_GameControllerGetBindForButton(pad, SDL_CONTROLLER_BUTTON_GUIDE).bindType != SDL_CONTROLLER_BINDTYPE_NONE) return 0;
+    for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; b++) {
+        SDL_GameControllerButtonBind bb = SDL_GameControllerGetBindForButton(pad, (SDL_GameControllerButton)b);
+        if (bb.bindType == SDL_CONTROLLER_BINDTYPE_BUTTON && bb.value.button == raw_btn[B_MENU]) return 0;
+    }
+    return 1;
+}
+
 static void trigger(int b, int value)
 {
     if (value > 16000 && !held[b]) press(b);
@@ -325,6 +384,10 @@ static void trigger(int b, int value)
 
 static void pad_raw_event(const SDL_Event *e)
 {
+    if ((e->type == SDL_JOYBUTTONDOWN || e->type == SDL_JOYBUTTONUP) && pmap[B_MENU].type == SRC_NONE
+        && e->jbutton.button == raw_btn[B_MENU]) {
+        if (e->type == SDL_JOYBUTTONDOWN) press(B_MENU); else release(B_MENU);
+    }
     for (int p = 0; p < P_COUNT; p++) {
         const Src *m = &pmap[p];
         if (e->type == SDL_JOYBUTTONDOWN || e->type == SDL_JOYBUTTONUP) {
@@ -386,6 +449,20 @@ static void hands(float dt)
         else menu_row = (menu_row + 1) % PROC_DEF[sel].nrows;
     }
     if (held[B_MENU] && now - held_since[B_MENU] > 1.6) running = 0;   /* hold MENU to leave */
+    if (held[B_SELECT] && !select_used && now - held_since[B_SELECT] > 1.0) {   /* hold SELECT: settings */
+        select_used = 1;
+        menu_open = !menu_open;
+        if (menu_row >= PROC_DEF[sel].nrows) menu_row = 0;
+    }
+    if (held[B_L2] && held[B_R2]) {                                     /* hold L2 + R2 to leave */
+        double since = held_since[B_L2] > held_since[B_R2] ? held_since[B_L2] : held_since[B_R2];
+        if (now - since > 1.5) running = 0;
+        else if (now - since > .3 && !quit_warned) {
+            quit_warned = 1;
+            snprintf(toast, sizeof(toast), "Keep holding L2 + R2 to quit");
+            toast_until = now + 2; toast_stays = 0;
+        }
+    }
 }
 
 /* ---------- the screen ---------- */
@@ -409,8 +486,14 @@ static void draw_hud(int sw, int sh, double now, float fps)
             R(x, 11, 26, 26, C_TEAL);
             T(x + 6, 11, 24, 0x0b0b0cff, "A");
             x += 36;
-            snprintf(b, sizeof(b), "%.40s", clip[cur_clip]);
-            T(x, 11, 22, C_TEXT, b);
+            snprintf(b, sizeof(b), vidb ? "%.22s" : "%.40s", clip[cur_clip]);
+            x += T(x, 11, 22, C_TEXT, b) + 24;
+            if (vidb && nclips) {
+                R(x, 11, 26, 26, C_AMBER);
+                T(x + 6, 11, 24, 0x0b0b0cff, "B");
+                snprintf(b, sizeof(b), "%.28s%s", clip[(cur_clip + 1) % nclips], pr[PR_KEY].v[KEY_ROW_HOLD] >= 1 ? "  HELD" : "");
+                T(x + 36, 11, 22, C_TEXT, b);
+            }
         } else T(x, 11, 22, C_DIM, "TEST PICTURE");
         float rx = W - 16;
         snprintf(b, sizeof(b), "%.0f FPS", fps);
@@ -427,49 +510,49 @@ static void draw_hud(int sw, int sh, double now, float fps)
         T(x + 30, hud_on ? 12 : 14, 22, C_WHITE, b);
     }
     if (hud_on) {
-        /* the process row, readouts and buttons */
-        float y0 = 768 - 158;
-        R(0, y0, W, 158, C_PANEL);
+        /* the process row: all ten, in chain order */
+        float y0 = 768 - 176;
+        R(0, y0, W, 176, C_PANEL);
         R(0, y0, W, 1, C_LINE);
+        float gap = 6, tw = (W - 32 - gap * (PR_COUNT - 1)) / PR_COUNT;
         for (int i = 0; i < PR_COUNT; i++) {
-            float x = 16 + i * 112, y = y0 + 14;
+            float x = 16 + i * (tw + gap), y = y0 + 10;
             int s = i == sel, on = pr[i].on;
-            R(x, y, 102, 62, s ? 0xffb02e30u : 0x121214ccu);
-            hud_frame(x * k, y * k, 102 * k, 62 * k, (s ? 2 : 1) * k, s ? C_AMBER : C_LINE);
-            if (on) R(x + 84, y + 8, 10, 10, C_TEAL); else hud_frame((x + 84) * k, (y + 8) * k, 10 * k, 10 * k, 1.5f * k, C_DIM);
-            T(x + 12, y + 8, 22, s ? C_AMBER : on ? C_WHITE : C_DIM, PROC_DEF[i].code);
-            snprintf(b, sizeof(b), "%.10s", PROC_DEF[i].name);
-            T(x + 12, y + 34, 15, on ? C_TEXT : C_DIM, b);
+            R(x, y, tw, 40, s ? 0xffb02e30u : 0x121214ccu);
+            hud_frame(x * k, y * k, tw * k, 40 * k, (s ? 2 : 1) * k, s ? C_AMBER : C_LINE);
+            if (on) R(x + tw - 16, y + 7, 9, 9, C_TEAL); else hud_frame((x + tw - 16) * k, (y + 7) * k, 9 * k, 9 * k, 1.5f * k, C_DIM);
+            T(x + 10, y + 8, 21, s ? C_AMBER : on ? C_WHITE : C_DIM, PROC_DEF[i].code);
         }
         const ProcDef *d = &PROC_DEF[sel];
         const Proc *p = &pr[sel];
-        float x = 470, y = y0 + 12;
-        x += T(x, y, 30, C_AMBER, d->name) + 14;
-        R(x, y + 6, 46, 24, 0); hud_frame(x * k, (y + 6) * k, 46 * k, 24 * k, 1.5f * k, p->on ? C_TEAL : C_DIM);
-        T(x + 7, y + 8, 18, p->on ? C_TEAL : C_DIM, p->on ? "ON" : "OFF");
-        x += 60;
+        /* the selected process: name, on/off, mode */
+        float x = 16, y = y0 + 60;
+        x += T(x, y, 28, C_AMBER, d->name) + 14;
+        R(x, y + 5, 46, 24, 0); hud_frame(x * k, (y + 5) * k, 46 * k, 24 * k, 1.5f * k, p->on ? C_TEAL : C_DIM);
+        T(x + 7, y + 7, 18, p->on ? C_TEAL : C_DIM, p->on ? "ON" : "OFF");
+        x += 62;
+        snprintf(b, sizeof(b), "%s: ", d->row[0].label);
+        x += T(x, y + 7, 18, C_DIM, b);
         proc_rowtext(sel, p, 0, b, sizeof(b));
-        T(x, y + 8, 20, C_TEXT, b);
-        y += 46;
-        x = 470;
+        T(x, y + 7, 20, C_TEXT, b);
+        /* its settings */
+        y += 40; x = 16;
         T(x, y, 18, C_DIM, "AMT"); x += 44;
         R(x, y + 7, 110, 8, 0x26262aff); R(x, y + 7, 110 * p->amt, 8, C_AMBER); x += 120;
-        snprintf(b, sizeof(b), "%3.0f%%", p->amt * 100); T(x, y, 18, C_TEXT, b);
-        y += 28; x = 470;
+        snprintf(b, sizeof(b), "%3.0f%%", p->amt * 100); x += T(x, y, 18, C_TEXT, b) + 26;
         proc_xtext(sel, p, bx, sizeof(bx)); proc_ytext(sel, p, by, sizeof(by));
-        snprintf(b, sizeof(b), "%s %s", d->xname, bx); x += T(x, y, 18, C_TEXT, b) + 22;
-        snprintf(b, sizeof(b), "%s %s", d->yname, by); x += T(x, y, 18, C_TEXT, b) + 22;
-        snprintf(b, sizeof(b), "%s %+.1f %+.1f", d->posname, p->px, p->py); T(x, y, 18, C_DIM, b);
+        snprintf(b, sizeof(b), "%s %s", proc_xname(sel, p), bx); x += T(x, y, 18, C_TEXT, b) + 22;
+        snprintf(b, sizeof(b), "%s %s", proc_yname(sel, p), by); x += T(x, y, 18, C_TEXT, b) + 22;
+        if (strcmp(d->posname, "-")) { snprintf(b, sizeof(b), "%s %+.1f %+.1f", d->posname, p->px, p->py); T(x, y, 18, C_DIM, b); }
 
         /* the right stick's two settings as a dot */
-        float bxp = W - 128, byp = y0 + 14;
-        R(bxp, byp, 112, 112, 0xffffff08u);
-        hud_frame(bxp * k, byp * k, 112 * k, 112 * k, 1 * k, 0x3a3a3eff);
-        R(bxp + 55.5f, byp, 1, 112, C_LINE); R(bxp, byp + 55.5f, 112, 1, C_LINE);
-        R(bxp + 6 + p->x * 100 - 6, byp + 6 + (1 - p->y) * 100 - 6, 12, 12, C_AMBER);
-        T(bxp + 18, byp + 116, 13, C_DIM, "R-STICK");
+        float bxp = W - 90, byp = y0 + 58;
+        R(bxp, byp, 74, 74, 0xffffff08u);
+        hud_frame(bxp * k, byp * k, 74 * k, 74 * k, 1 * k, 0x3a3a3eff);
+        R(bxp + 36.5f, byp, 1, 74, C_LINE); R(bxp, byp + 36.5f, 74, 1, C_LINE);
+        R(bxp + 5 + p->x * 64 - 5, byp + 5 + (1 - p->y) * 64 - 5, 10, 10, C_AMBER);
 
-        T(16, 768 - 36, 15, 0xa3a19aff, "A on/off  B reset  X freeze  Y nudge  UP/DOWN mode  MENU settings  L1/R1 clip  START record  SELECT hide");
+        T(16, 768 - 30, 14, 0xa3a19aff, "A on/off  B reset  X freeze  Y nudge  UP/DN mode  L1/R1 clip  START rec  SELECT hide (hold: settings)  hold L2+R2 quit");
 
         if (menu_open) {
             float mx = W - 470, my = 60, mw = 454, mh = y0 - 74;
@@ -493,7 +576,7 @@ static void draw_hud(int sw, int sh, double now, float fps)
                         R(mx + 20 + c * seg + 1, ry + 30, seg - 2, 5, c == (int)p->v[r] ? (s ? C_AMBER : C_TEAL) : 0x26262aff);
                 }
             }
-            snprintf(b, sizeof(b), "WOBBLE moves %s by itself", d->xname);
+            snprintf(b, sizeof(b), "WOBBLE moves %s by itself", proc_xname(sel, p));
             T(mx + 20, my + mh - 64, 15, C_DIM, b);
             T(mx + 20, my + mh - 36, 15, 0xa3a19aff, "UP/DOWN choose  LEFT/RIGHT change  B close");
         }
@@ -621,6 +704,14 @@ int main(int argc, char **argv)
             else joy = SDL_JoystickOpen(i);
         }
     }
+    if (pad) {
+        menu_unbound = pad_menu_unbound(pad);
+        char *m = SDL_GameControllerMapping(pad);
+        nlog("pad mapping: %s", m ? m : "(none)");
+        if (m) SDL_free(m);
+        nlog("MENU: %s", menu_unbound ? "not in the pad's mapping, using joystick button raw_menu" : "the pad's guide button");
+    } else nlog("MENU: %s", pad_learned && pmap[B_MENU].type != SRC_NONE ? "from pad.cfg" : "joystick button raw_menu");
+    nlog("raw_menu = %d (change it in controls.cfg if MENU does nothing)", raw_btn[B_MENU]);
     if (!pad_learned) {   /* no setup: the sticks on their usual axes */
         pmap[P_LX] = (Src){ SRC_AXIS, raw_lx, 1, 0 }; pmap[P_LY] = (Src){ SRC_AXIS, raw_ly, 1, 0 };
         pmap[P_RX] = (Src){ SRC_AXIS, raw_rx, 1, 0 }; pmap[P_RY] = (Src){ SRC_AXIS, raw_ry, 1, 0 };
@@ -642,11 +733,28 @@ int main(int argc, char **argv)
         while (SDL_PollEvent(&e)) {
             switch (e.type) {
             case SDL_QUIT: running = 0; break;
-            case SDL_KEYDOWN: if (!e.key.repeat) press(key_to_btn(e.key.keysym.sym)); break;
+            case SDL_KEYDOWN:
+                if (!e.key.repeat) {
+                    input_log("key %d (%s) -> %s", (int)e.key.keysym.sym, SDL_GetKeyName(e.key.keysym.sym),
+                              key_to_btn(e.key.keysym.sym) >= 0 ? BNAME[key_to_btn(e.key.keysym.sym)] : "nothing");
+                    press(key_to_btn(e.key.keysym.sym));
+                }
+                break;
             case SDL_KEYUP: release(key_to_btn(e.key.keysym.sym)); break;
-            case SDL_CONTROLLERBUTTONDOWN: press(cbutton_to_btn(e.cbutton.button)); break;
+            case SDL_CONTROLLERBUTTONDOWN:
+                input_log("pad button %d (%s) -> %s", e.cbutton.button,
+                          SDL_GameControllerGetStringForButton((SDL_GameControllerButton)e.cbutton.button),
+                          cbutton_to_btn(e.cbutton.button) >= 0 ? BNAME[cbutton_to_btn(e.cbutton.button)] : "nothing");
+                press(cbutton_to_btn(e.cbutton.button));
+                break;
             case SDL_CONTROLLERBUTTONUP: release(cbutton_to_btn(e.cbutton.button)); break;
             case SDL_CONTROLLERAXISMOTION:
+                {   /* log an axis only when it swings past half way */
+                    static int far_c[8];
+                    int a = e.caxis.axis & 7, f = e.caxis.value > 16000 ? 1 : e.caxis.value < -16000 ? -1 : 0;
+                    if (f != far_c[a]) { far_c[a] = f; if (f) input_log("pad axis %d (%s) %s", e.caxis.axis,
+                        SDL_GameControllerGetStringForAxis((SDL_GameControllerAxis)e.caxis.axis), f > 0 ? "+" : "-"); }
+                }
                 if (e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT) trigger(B_L2, e.caxis.value);
                 if (e.caxis.axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT) trigger(B_R2, e.caxis.value);
                 if (e.caxis.axis == SDL_CONTROLLER_AXIS_LEFTX) stick_lx = e.caxis.value / 32767.f;
@@ -656,12 +764,20 @@ int main(int argc, char **argv)
                 break;
             case SDL_JOYBUTTONDOWN:
             case SDL_JOYBUTTONUP:
-                if (pad) break;
+                if (e.type == SDL_JOYBUTTONDOWN) input_log("joystick button %d", e.jbutton.button);
+                if (pad) {
+                    /* the pad's mapping has no MENU (guide) button: take it from the plain button number */
+                    if (menu_unbound && e.jbutton.button == raw_btn[B_MENU]) {
+                        if (e.type == SDL_JOYBUTTONDOWN) press(B_MENU); else release(B_MENU);
+                    }
+                    break;
+                }
                 if (pad_learned) { pad_raw_event(&e); break; }
                 for (int b = 0; b < B_COUNT; b++)
                     if (raw_btn[b] == e.jbutton.button) { if (e.type == SDL_JOYBUTTONDOWN) press(b); else release(b); }
                 break;
             case SDL_JOYHATMOTION:
+                input_log("joystick hat %d = %d", e.jhat.hat, e.jhat.value);
                 if (pad) break;
                 if (pad_learned) { pad_raw_event(&e); break; }
                 {
@@ -674,6 +790,11 @@ int main(int argc, char **argv)
                 }
                 break;
             case SDL_JOYAXISMOTION:
+                {
+                    static int far_j[16];
+                    int a = e.jaxis.axis & 15, f = e.jaxis.value > 16000 ? 1 : e.jaxis.value < -16000 ? -1 : 0;
+                    if (f != far_j[a]) { far_j[a] = f; if (f) input_log("joystick axis %d %s", e.jaxis.axis, f > 0 ? "+" : "-"); }
+                }
                 if (pad) break;
                 if (!pad_learned) {
                     if (e.jaxis.axis == raw_l2_axis) trigger(B_L2, e.jaxis.value);
@@ -684,6 +805,7 @@ int main(int argc, char **argv)
             case SDL_JOYDEVICEADDED: if (!pad && !joy) joy = SDL_JoystickOpen(e.jdevice.which); break;
             case SDL_CONTROLLERDEVICEADDED:
                 if (!pad && !pad_learned) { pad = SDL_GameControllerOpen(e.cdevice.which); if (pad && joy) { SDL_JoystickClose(joy); joy = NULL; } }
+                if (pad) menu_unbound = pad_menu_unbound(pad);
                 break;
             }
         }
@@ -710,6 +832,15 @@ int main(int argc, char **argv)
                 const uint8_t *px;
                 if (video_frame(vid, clip_t, rec ? 150 : 0, &px) && px) engine_source_rgba(px);
             } else engine_source_pattern((float)now);
+            /* clip B, only while KEY is using it */
+            int want_b = pr[PR_KEY].on && (int)pr[PR_KEY].v[KEY_ROW_FROM] == KEY_FROM_CLIPB;
+            if (want_b && !vidb) open_b();
+            if (!want_b && vidb) close_b();
+            if (vidb && !(int)pr[PR_KEY].v[KEY_ROW_HOLD]) {
+                const uint8_t *px;
+                if (!frozen) clipb_t += sdt;
+                if (video_frame(vidb, clipb_t, rec ? 150 : 0, &px) && px) engine_source_b_rgba(px);
+            }
             engine_step(pr, (float)now, (float)sdt, flash_limit, frozen);
             steps++;
             if (rec) {
@@ -740,6 +871,7 @@ int main(int argc, char **argv)
     }
 
     if (rec) rec_toggle();
+    video_close(vidb);
     video_close(vid);
     if (pad) SDL_GameControllerClose(pad);
     if (joy) SDL_JoystickClose(joy);

@@ -3,10 +3,16 @@
  *   source (clip frame) --> history (the last few seconds, kept on the GPU)
  *        |
  *        v
- *   TIME  each part of the picture comes from a different moment
- *   BEND  the picture warps itself (by its own edges, brightness or color) or by waves/noise
- *   FEED  the last output, moved and turned, is mixed or keyed back in
- *   COLOR hue, palette, posterize, solarize, channel split
+ *   TIME     each part of the picture comes from a different moment
+ *   PATTERN  waves, shapes or noise: mixed in, bending the picture, or a matte for KEY
+ *   GEO      zoom, turn, pan, tile, pixelate
+ *   MIRROR   mirror halves, quarters, or a kaleidoscope
+ *   BEND     the picture warps itself (by its own edges, brightness or color) or by waves/noise
+ *   KEY      clip B (or an echo, or the pattern) keyed in, with blend modes and a frame hold
+ *   GLITCH   pixel sort, block shift, mosh smear, dither
+ *   FEED     the last output, moved and turned, is mixed or keyed back in
+ *   SCAN     Rutt-Etra scan lines, pushed by brightness
+ *   COLOR    hue, palette, posterize, solarize, channel split
  *        |
  *        v
  *   flash limiter --> output (screen, and RESAMPLE recordings)
@@ -16,7 +22,8 @@
 #include <stdint.h>
 #include "glmini.h"
 
-enum { PR_TIME, PR_BEND, PR_FEED, PR_COLOR, PR_COUNT };
+/* in chain order: the screen shows them in this order too */
+enum { PR_TIME, PR_PAT, PR_GEO, PR_MIR, PR_BEND, PR_KEY, PR_GLT, PR_FEED, PR_SCAN, PR_COLOR, PR_COUNT };
 
 #define MAX_ROWS 6
 enum { ROW_CHOICE, ROW_LEVEL };
@@ -44,7 +51,9 @@ typedef struct {
 
 extern const ProcDef PROC_DEF[PR_COUNT];
 void proc_default(int p, Proc *out);
-/* text for the readouts */
+/* names and text for the readouts (some change with the process's mode) */
+const char *proc_xname(int p, const Proc *pr);
+const char *proc_yname(int p, const Proc *pr);
 void proc_xtext(int p, const Proc *pr, char *buf, int n);
 void proc_ytext(int p, const Proc *pr, char *buf, int n);
 void proc_rowtext(int p, const Proc *pr, int row, char *buf, int n);
@@ -53,11 +62,17 @@ void proc_rowtext(int p, const Proc *pr, int row, char *buf, int n);
 #define ROW_WOBBLE(pd) ((pd)->nrows - 2)
 #define ROW_WSHAPE(pd) ((pd)->nrows - 1)
 
+/* KEY's settings rows, for main.c (which feeds clip B) */
+enum { KEY_ROW_FROM, KEY_ROW_BY, KEY_ROW_BLEND, KEY_ROW_HOLD };
+enum { KEY_FROM_CLIPB, KEY_FROM_ECHO, KEY_FROM_PATTERN };
+
 int engine_init(int w, int h, int max_history);   /* 0 if the graphics chip can't */
 const char *engine_error(void);
 int engine_history(void);                         /* frames of history it keeps */
 void engine_source_rgba(const uint8_t *rgba);     /* a new clip frame, w x h, top row first */
 void engine_source_pattern(float t);              /* no clip: a test picture */
+void engine_source_b_rgba(const uint8_t *rgba);   /* a new frame of clip B (for KEY) */
+void engine_source_b_none(void);                  /* no clip B: KEY uses an echo instead */
 void engine_step(const Proc pr[PR_COUNT], float t, float dt, int flash_limit, int freeze_history);
 GLuint engine_output(void);
 void engine_read(uint8_t *rgba);                  /* the output, top row first */

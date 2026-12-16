@@ -55,12 +55,37 @@ static void l_combo1(Proc *p) { l_time_radial(p); l_feed_tunnel(p); p[PR_COLOR].
 static void l_combo2(Proc *p) { l_bend_noise(p); l_feed_blend(p); p[PR_FEED].v[2] = 3; p[PR_COLOR].on = 1; p[PR_COLOR].v[0] = 2; p[PR_COLOR].y = .2f; }
 static void l_wobble(Proc *p) { l_feed_tunnel(p); p[PR_FEED].v[4] = 3; p[PR_FEED].v[5] = 0; }
 
+#define SOLO(P) p[PR_FEED].on = 0; p[P].on = 1
+static void l_pat_mix(Proc *p) { SOLO(PR_PAT); p[PR_PAT].v[0] = 1; p[PR_PAT].x = .3f; p[PR_PAT].y = .7f; p[PR_PAT].v[2] = 3; p[PR_PAT].amt = 1; }
+static void l_pat_bend(Proc *p) { SOLO(PR_PAT); p[PR_PAT].v[0] = 6; p[PR_PAT].v[1] = 1; p[PR_PAT].x = .35f; p[PR_PAT].amt = 1; }
+static void l_geo_tile(Proc *p) { SOLO(PR_GEO); p[PR_GEO].v[0] = 2; p[PR_GEO].x = .56f; p[PR_GEO].v[2] = 1; }
+static void l_geo_pix(Proc *p) { SOLO(PR_GEO); p[PR_GEO].v[1] = 4; p[PR_GEO].y = .62f; p[PR_GEO].x = .45f; p[PR_GEO].v[2] = 3; }
+static void l_mir_half(Proc *p) { SOLO(PR_MIR); p[PR_MIR].v[0] = 0; }
+static void l_mir_kal(Proc *p) { SOLO(PR_MIR); p[PR_MIR].v[0] = 5; p[PR_MIR].v[1] = 4; p[PR_MIR].x = .2f; p[PR_MIR].y = .6f; p[PR_MIR].v[2] = 1; }
+static void l_key_echo(Proc *p) { SOLO(PR_KEY); p[PR_KEY].v[0] = 1; p[PR_KEY].v[1] = 0; p[PR_KEY].x = .45f; p[PR_KEY].v[2] = 4; p[PR_KEY].px = .4f; }
+static void l_key_pat(Proc *p) { SOLO(PR_KEY); p[PR_KEY].v[0] = 1; p[PR_KEY].v[1] = 3; p[PR_PAT].v[0] = 3; p[PR_PAT].x = .25f; p[PR_PAT].y = .9f; p[PR_KEY].v[2] = 0; }
+static void l_glt_sort(Proc *p) { SOLO(PR_GLT); p[PR_GLT].v[0] = 0; p[PR_GLT].x = .35f; p[PR_GLT].y = .9f; p[PR_GLT].v[2] = 2; }
+static void l_glt_block(Proc *p) { SOLO(PR_GLT); p[PR_GLT].v[0] = 1; p[PR_GLT].x = .7f; p[PR_GLT].y = .3f; }
+static void l_glt_mosh(Proc *p) { SOLO(PR_GLT); p[PR_GLT].v[0] = 2; p[PR_GLT].x = .9f; p[PR_GLT].y = .6f; }
+static void l_glt_dither(Proc *p) { SOLO(PR_GLT); p[PR_GLT].v[0] = 3; p[PR_GLT].x = .1f; p[PR_GLT].y = .3f; p[PR_GLT].v[3] = 2; }
+static void l_glt_half(Proc *p) { l_glt_block(p); p[PR_GLT].amt = .5f; }
+static void l_scan_h(Proc *p) { SOLO(PR_SCAN); p[PR_SCAN].x = .5f; p[PR_SCAN].y = .35f; }
+static void l_scan_grid(Proc *p) { SOLO(PR_SCAN); p[PR_SCAN].v[0] = 2; p[PR_SCAN].v[1] = 2; p[PR_SCAN].x = .3f; p[PR_SCAN].y = .2f; }
+static void l_scan_rings(Proc *p) { SOLO(PR_SCAN); p[PR_SCAN].v[0] = 3; p[PR_SCAN].v[1] = 0; p[PR_SCAN].v[3] = 1; p[PR_SCAN].x = .4f; }
+static void l_combo3(Proc *p) { l_mir_kal(p); p[PR_SCAN].on = 1; p[PR_SCAN].v[1] = 3; p[PR_SCAN].x = .4f; p[PR_SCAN].y = .5f; l_feed_tunnel(p); }
+static void l_combo4(Proc *p) { l_geo_tile(p); p[PR_GLT].on = 1; p[PR_GLT].v[0] = 3; p[PR_GLT].v[3] = 1; p[PR_KEY].on = 1; p[PR_KEY].v[0] = 2; p[PR_KEY].v[1] = 4; p[PR_KEY].v[2] = 4; p[PR_PAT].v[0] = 1; }
+
 static const Look LOOKS[] = {
     { "plain", l_plain }, { "feed_tunnel", l_feed_tunnel }, { "feed_blend", l_feed_blend }, { "feed_diff", l_feed_diff },
     { "time_sweep", l_time_sweep }, { "time_radial", l_time_radial }, { "time_bright", l_time_bright },
     { "bend_edges", l_bend_edges }, { "bend_bright", l_bend_bright }, { "bend_noise", l_bend_noise }, { "bend_color", l_bend_color },
     { "col_palette", l_col_palette }, { "col_solar", l_col_solar }, { "col_split", l_col_split },
     { "combo1", l_combo1 }, { "combo2", l_combo2 }, { "wobble", l_wobble },
+    { "pat_mix", l_pat_mix }, { "pat_bend", l_pat_bend }, { "geo_tile", l_geo_tile }, { "geo_pix", l_geo_pix },
+    { "mir_half", l_mir_half }, { "mir_kal", l_mir_kal }, { "key_echo", l_key_echo }, { "key_pat", l_key_pat },
+    { "glt_sort", l_glt_sort }, { "glt_block", l_glt_block }, { "glt_mosh", l_glt_mosh }, { "glt_dither", l_glt_dither },
+    { "glt_half", l_glt_half }, { "scan_h", l_scan_h }, { "scan_grid", l_scan_grid }, { "scan_rings", l_scan_rings },
+    { "combo3", l_combo3 }, { "combo4", l_combo4 },
 };
 
 int main(int argc, char **argv)
