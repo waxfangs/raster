@@ -1,0 +1,6 @@
+{
+    "label": "Raster",
+    "icon": "icon.png",
+    "launch": "launch.sh",
+    "description": "Video processor: clips in, strange video out"
+}

@@ -1,0 +1,29 @@
+.RECIPEPREFIX = >
+CC     ?= gcc
+CFLAGS ?= -O2
+CFLAGS += -Wall -Wextra -std=gnu99
+ifeq ($(shell uname -m),aarch64)
+CFLAGS += -mcpu=cortex-a53
+endif
+FF  ?= third/ffmpeg-arm64
+SRC  = main.c engine.c gl.c hud.c video.c rec.c log.c
+FFLIBS = $(FF)/lib/libavformat.a $(FF)/lib/libavcodec.a $(FF)/lib/libswscale.a $(FF)/lib/libavutil.a
+
+raster: $(SRC) $(wildcard *.h)
+> $(CC) $(CFLAGS) $(shell sdl2-config --cflags) -I$(FF)/include -o $@ $(SRC) $(FFLIBS) $(shell sdl2-config --libs) -ldl -lpthread -lm
+
+# the Brick Pro's own system: copy the Apps folder onto the SD card
+trimui: raster
+> rm -rf dist && mkdir -p dist/Apps/RASTER/clips
+> cp -r raster README.txt licenses trimui/launch.sh trimui/config.json trimui/icon.png trimui/controls.cfg dist/Apps/RASTER/
+> cp trimui/clips-readme.txt dist/Apps/RASTER/clips/README.txt
+> chmod +x dist/Apps/RASTER/raster dist/Apps/RASTER/launch.sh
+
+# every look, through the real shaders, without a screen (needs Mesa EGL)
+enginetest: test/enginetest.c engine.c gl.c engine.h glmini.h
+> $(CC) -O2 -Wall -o $@ test/enginetest.c engine.c gl.c -ldl -lm
+
+clean:
+> rm -rf raster dist enginetest
+
+.PHONY: trimui clean
