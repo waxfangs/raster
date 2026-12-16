@@ -8,6 +8,10 @@ typedef struct Video Video;
 
 #define VIDEO_MAX_PIXELS (1920 * 1440)   /* bigger (4K) is too much for the Brick's memory */
 
+/* a quick look at a file without decoding it: 1 if it should play, else why says what's wrong */
+typedef struct { int w, h; double dur, fps; char why[100]; } VideoInfo;
+int video_probe(const char *path, VideoInfo *o);
+
 /* from_half: start half-way through (KEY's clip B, when it's the same clip) */
 Video *video_open(const char *path, int w, int h, int from_half, char *why, int why_n);
 /* The newest frame at or before clip time t (seconds, keeps counting past the end:

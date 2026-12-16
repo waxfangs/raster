@@ -211,6 +211,27 @@ static void *run(void *arg)
     return NULL;
 }
 
+int video_probe(const char *path, VideoInfo *o)
+{
+    memset(o, 0, sizeof(*o));
+    AVFormatContext *f = NULL;
+    if (avformat_open_input(&f, path, NULL, NULL) < 0) { snprintf(o->why, sizeof(o->why), "Damaged, or not a video"); return 0; }
+    AVCodecParameters *c = NULL;
+    AVStream *st = NULL;
+    for (unsigned i = 0; i < f->nb_streams && !c; i++)
+        if (f->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO && !(f->streams[i]->disposition & AV_DISPOSITION_ATTACHED_PIC)) { st = f->streams[i]; c = st->codecpar; }
+    if (c) {
+        int turned = get_rotation(st) % 180 != 0;
+        o->w = turned ? c->height : c->width; o->h = turned ? c->width : c->height;
+        o->fps = st->avg_frame_rate.num && st->avg_frame_rate.den ? av_q2d(st->avg_frame_rate) : 0;
+        o->dur = f->duration > 0 ? f->duration / (double)AV_TIME_BASE : st->duration > 0 ? st->duration * av_q2d(st->time_base) : 0;
+        if ((long long)c->width * c->height > VIDEO_MAX_PIXELS) snprintf(o->why, sizeof(o->why), "Too big: use 1080p or smaller");
+        else if (c->codec_id != AV_CODEC_ID_NONE && !avcodec_find_decoder(c->codec_id)) snprintf(o->why, sizeof(o->why), "Format not supported: use H.264");
+    } else if (f->nb_streams) snprintf(o->why, sizeof(o->why), "No video in this file");
+    avformat_close_input(&f);
+    return !o->why[0];
+}
+
 Video *video_open(const char *path, int w, int h, int from_half, char *why, int why_n)
 {
     Video *v = calloc(1, sizeof(Video));

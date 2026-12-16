@@ -1193,6 +1193,13 @@ void engine_probe(uint8_t src_l[PROBE_N], uint8_t out_l[PROBE_N])
     }
 }
 
+void engine_blit_rect(GLuint t, int x, int y, int w, int h)
+{
+    use(P_COPY);
+    tex(0, "u_in", t);
+    draw_to(NULL, x, y, w, h, 1);
+}
+
 void engine_blit(GLuint t, int sw, int sh)
 {
     use(P_COPY);

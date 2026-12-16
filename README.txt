@@ -1,4 +1,4 @@
-RASTER 0.3 - a video processor for the TrimUI Brick Pro (unit 1)
+RASTER 0.4 - a video processor for the TrimUI Brick Pro (unit 1)
 
 INSTALLING: merge the Apps folder onto the SD card. If your computer or iPad asks to
 "Replace" the Apps folder, don't: that would delete your other apps and clips. Open
@@ -14,7 +14,7 @@ The picture runs through ten processes, left to right:
   GEO  GEO       turn, zoom, pan, tile, pixelate, spin
   MIR  MIRROR    mirror a half or a quarter, or a kaleidoscope (2 to 16 slices)
   BND  BEND      the picture warps itself, by its edges, brightness, color, waves or noise
-  KEY  KEY       clip B (the next clip in the folder), an echo, or the pattern, keyed in;
+  KEY  KEY       clip B (chosen in CLIPS, or the next one), an echo, or the pattern, keyed in;
                  blend modes; HOLD B freezes B's frame
   GLT  GLITCH    pixel sort, block shift, mosh smear, dither
   FBK  FEEDBACK  the last frame, turned and zoomed, keyed or mixed back in
@@ -29,7 +29,11 @@ The picture runs through ten processes, left to right:
   L1 / R1           previous / next clip    SELECT   hide the screen text
   Hold SELECT       its settings (same as MENU)
   START             RESAMPLE: record what you see to clips/rs_001.mp4 (again to stop)
+  Hold START        CLIPS: choose another clip
   Hold L2 + R2      quit (hold MENU works too, if your Brick sends MENU)
+
+CLIPS is the first screen, and nothing plays until you choose. Up / down picks, A opens,
+  B goes back, Y makes a clip the second one (B) for KEY. From the visuals, hold START.
 
 LOOKS (hold X): whole set-ups to start from, and 12 places for your own.
   A uses a look, Y saves what you have now into a MINE place, LEFT / RIGHT jump

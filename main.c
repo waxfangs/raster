@@ -9,6 +9,7 @@
 #include <math.h>
 #include <signal.h>
 #include <time.h>
+#include <pthread.h>
 #include <dirent.h>
 #include <strings.h>
 #include <unistd.h>
@@ -23,7 +24,7 @@
 #include "log.h"
 #include "looks.h"
 
-#define VERSION "0.3.0"
+#define VERSION "0.4.0"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30
@@ -60,7 +61,7 @@ static double clock_now(void) { return (double)(SDL_GetPerformanceCounter() - pe
 static Proc pr[PR_COUNT];
 static int sel = PR_FEED, menu_open, menu_row, hud_on = 1, frozen;
 static int touched = PR_FEED;                 /* the process changed last (for the hints) */
-static int looks_open, look_row = MY_LOOKS, look_ask = -1, x_used;
+static int start_used = 1, looks_open, look_row = MY_LOOKS, look_ask = -1, x_used;
 #define LOOKS_FILE "looks.cfg"
 static char hint[128];                        /* why the picture is black or stuck */
 static char toast[128];
@@ -83,6 +84,8 @@ static Video *vidb;
 static double clipb_t;
 static int vidb_failed, vidb_got;
 static char clipb_name[256];
+static char b_pick[256];                      /* clip B chosen in CLIPS ("": the next one in the list) */
+static int browse, brow_row;                  /* the CLIPS screen */
 static int slow_told;
 
 /* every button the Brick sends, written to raster-log.txt, so missing buttons can be found */
@@ -173,7 +176,15 @@ static int is_video(const char *n)
     return 0;
 }
 
-static int cmp_str(const void *a, const void *b) { return strcasecmp(*(char *const *)a, *(char *const *)b); }
+static int is_rec(const char *n) { return !strncasecmp(n, "rs_", 3) && strlen(n) > 4 && !strcasecmp(n + strlen(n) - 4, ".mp4"); }
+
+/* your own videos first, then RASTER's recordings, each from A to Z */
+static int cmp_clip(const void *a, const void *b)
+{
+    int ra = is_rec(*(char *const *)a), rb = is_rec(*(char *const *)b);
+    if (ra != rb) return ra - rb;
+    return strcasecmp(*(char *const *)a, *(char *const *)b);
+}
 
 static void scan_clips(void)
 {
@@ -188,7 +199,7 @@ static void scan_clips(void)
             if (is_video(e->d_name)) clip[nclips++] = strdup(e->d_name);
         closedir(d);
     }
-    qsort(clip, nclips, sizeof(char *), cmp_str);
+    qsort(clip, nclips, sizeof(char *), cmp_clip);
     cur_clip = -1;
     for (int i = 0; i < nclips; i++) if (!strcmp(clip[i], keep)) cur_clip = i;
 }
@@ -205,6 +216,7 @@ static void open_b(void)
 {
     if (vidb || vidb_failed || !nclips || cur_clip < 0) return;
     int k = (cur_clip + 1) % nclips;
+    for (int i = 0; i < nclips; i++) if (b_pick[0] && !strcmp(clip[i], b_pick)) k = i;
     char path[600], why[200] = "";
     vidb_got = 0;
     snprintf(path, sizeof(path), "%s/%s", clips_dir, clip[k]);
@@ -215,33 +227,181 @@ static void open_b(void)
     nlog("clip B: %s", clip[k]);
 }
 
+/* opens clip k; if it can't, says why and leaves what was playing alone */
+static int load_clip(int k)
+{
+    char path[600], why[200] = "";
+    snprintf(path, sizeof(path), "%s/%s", clips_dir, clip[k]);
+    double t0 = clock_now();
+    Video *v = video_open(path, PW, PH, 0, why, sizeof(why));
+    if (!v) { nlog("clip %s: can't play: %s", clip[k], why); say("%.24s: %s", clip[k], why); return 0; }
+    close_b();
+    video_close(vid);
+    vid = v;
+    cur_clip = k;
+    vidb_failed = slow_told = toast_stays = 0;
+    hint[0] = 0;
+    clip_t = 0;
+    video_describe(vid, clip_desc, sizeof(clip_desc));
+    nlog("clip %s: %s (opened in %.0f ms)", clip[k], clip_desc, (clock_now() - t0) * 1000);
+    return 1;
+}
+
+/* L1/R1: the next one that plays */
 static void open_clip(int i, int dir)
 {
-    if (!nclips) return;
-    close_b();
-    vidb_failed = 0;
-    slow_told = 0;
-    hint[0] = 0;
-    for (int tries = 0; tries < nclips; tries++, i += dir) {
-        int k = ((i % nclips) + nclips) % nclips;
-        video_close(vid);
-        vid = NULL;
-        char path[600], why[200] = "";
-        snprintf(path, sizeof(path), "%s/%s", clips_dir, clip[k]);
-        double t0 = clock_now();
-        vid = video_open(path, PW, PH, 0, why, sizeof(why));
-        cur_clip = k;
-        if (vid) {
-            video_describe(vid, clip_desc, sizeof(clip_desc));
-            nlog("clip %s: %s (opened in %.0f ms)", clip[k], clip_desc, (clock_now() - t0) * 1000);
-            clip_t = 0;
-            return;
+    for (int tries = 0; tries < nclips; tries++, i += dir)
+        if (load_clip(((i % nclips) + nclips) % nclips)) return;
+}
+
+/* ---------- the CLIPS screen ---------- */
+
+/* what's known about each file, and a still of the chosen one: found on a thread of its
+ * own, so the list never waits for a slow card or a big file */
+#define TW 320
+#define TH 240
+typedef struct { char name[256]; VideoInfo v; long long bytes; } Info;
+static Info *infos[MAX_CLIPS * 2];
+static int ninfos;
+static struct { pthread_t th; int busy, still; volatile int done, quit; char name[256], path[600]; VideoInfo v; long long bytes; int got; uint8_t px[TW * TH * 4]; } job;
+static pthread_mutex_t job_mu = PTHREAD_MUTEX_INITIALIZER;
+static char still_name[256];
+static int still_ok;
+static GLuint still_tex;
+static double row_since;
+
+static Info *info_for(const char *n)
+{
+    for (int i = 0; i < ninfos; i++) if (!strcmp(infos[i]->name, n)) return infos[i];
+    return NULL;
+}
+
+static void *job_run(void *arg)
+{
+    (void)arg;
+    struct stat sb;
+    job.bytes = stat(job.path, &sb) == 0 ? (long long)sb.st_size : 0;
+    int ok = video_probe(job.path, &job.v);
+    job.got = 0;
+    if (ok && job.still) {
+        char why[100] = "";
+        Video *v = video_open(job.path, TW, TH, 1, why, sizeof(why));   /* from the middle: the start is often black */
+        for (int i = 0; v && i < 400 && !job.quit && !video_failed(v); i++) {
+            const uint8_t *px = NULL;
+            video_frame(v, 1e9, 0, &px);
+            if (px) { memcpy(job.px, px, sizeof(job.px)); job.got = 1; break; }
+            usleep(10000);
         }
-        nlog("clip %s: can't play: %s", clip[k], why);
-        say("%.24s: %s", clip[k], why);
+        if (v && video_failed(v)) snprintf(job.v.why, sizeof(job.v.why), "Damaged: no picture in it");
+        video_close(v);
+        if (!v) snprintf(job.v.why, sizeof(job.v.why), "%s", why);
     }
-    cur_clip = -1;                       /* none of them play: the test picture, and the reason stays up */
-    toast_stays = 1;
+    pthread_mutex_lock(&job_mu);
+    job.done = 1;
+    pthread_mutex_unlock(&job_mu);
+    return NULL;
+}
+
+static void job_collect(int wait)
+{
+    if (!job.busy) return;
+    pthread_mutex_lock(&job_mu);
+    int done = job.done;
+    pthread_mutex_unlock(&job_mu);
+    if (!done && !wait) return;
+    pthread_join(job.th, NULL);
+    job.busy = 0;
+    Info *f = info_for(job.name);
+    if (!f && ninfos < MAX_CLIPS * 2 && (f = calloc(1, sizeof(Info)))) { infos[ninfos++] = f; snprintf(f->name, sizeof(f->name), "%s", job.name); }
+    if (f) { f->v = job.v; f->bytes = job.bytes; }
+    if (job.still) {
+        snprintf(still_name, sizeof(still_name), "%s", job.name);
+        still_ok = job.got;
+        if (job.got) {
+            glBindTexture(GL_TEXTURE_2D, still_tex);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, TW, TH, GL_RGBA, GL_UNSIGNED_BYTE, job.px);
+        }
+    }
+}
+
+static void job_start(const char *n, int still)
+{
+    job.done = job.quit = 0;
+    job.still = still;
+    snprintf(job.name, sizeof(job.name), "%s", n);
+    snprintf(job.path, sizeof(job.path), "%s/%s", clips_dir, n);
+    job.busy = pthread_create(&job.th, NULL, job_run, NULL) == 0;
+}
+
+/* the chosen clip's still first, then the other clips' details */
+static void browse_tick(double now)
+{
+    if (job.busy && job.still && brow_row < nclips && strcmp(job.name, clip[brow_row])) job.quit = 1;
+    job_collect(0);
+    if (job.busy || !nclips) return;
+    if (strcmp(still_name, clip[brow_row])) {
+        if (now - row_since > .2) job_start(clip[brow_row], 1);
+        return;
+    }
+    if (ninfos < MAX_CLIPS * 2) for (int i = 0; i < nclips; i++) if (!info_for(clip[i])) { job_start(clip[i], 0); return; }
+}
+
+static void browse_open(void)
+{
+    scan_clips();
+    browse = 1;
+    menu_open = looks_open = 0;
+    brow_row = cur_clip >= 0 ? cur_clip : 0;
+    row_since = clock_now();
+    if (nclips) toast_stays = 0;
+}
+
+static void browse_close(void)
+{
+    start_used = select_used = x_used = 1;
+    browse = 0;
+    job.quit = 1;
+    job_collect(1);                      /* the visuals get the whole chip */
+}
+
+static void browse_move(int by)
+{
+    if (!nclips) return;
+    int to = brow_row + by;
+    if (by == 1 || by == -1) to = (to + nclips) % nclips;
+    brow_row = to < 0 ? 0 : to >= nclips ? nclips - 1 : to;
+    row_since = clock_now();
+}
+
+static void browse_press(int b)
+{
+    switch (b) {
+    case B_UP: browse_move(-1); break;
+    case B_DOWN: browse_move(1); break;
+    case B_LEFT: case B_L1: browse_move(-8); break;
+    case B_RIGHT: case B_R1: browse_move(8); break;
+    case B_A:
+        if (!nclips) { browse_close(); say("No clips: here's a test picture"); break; }
+        if (vid && brow_row == cur_clip) { browse_close(); break; }
+        if (load_clip(brow_row)) { frozen = 0; browse_close(); say("%.60s", clip[cur_clip]); }
+        break;
+    case B_B:
+        if (vid) browse_close();
+        else say(nclips ? "Choose a clip and press A" : "Put videos in Apps/RASTER/clips first");
+        break;
+    case B_Y:
+        if (!nclips) break;
+        close_b();
+        vidb_failed = 0;
+        if (!strcmp(b_pick, clip[brow_row])) { b_pick[0] = 0; pr[PR_KEY].on = 0; say("Clip B off"); break; }
+        snprintf(b_pick, sizeof(b_pick), "%s", clip[brow_row]);
+        pr[PR_KEY].v[KEY_ROW_FROM] = KEY_FROM_CLIPB;
+        pr[PR_KEY].v[KEY_ROW_HOLD] = 0;
+        pr[PR_KEY].on = 1;
+        say("Clip B chosen: KEY mixes it in");
+        break;
+    }
 }
 
 /* ---------- recording ---------- */
@@ -262,7 +422,11 @@ static void rec_toggle(void)
         rec = NULL;
         sync();                          /* make sure it's really on the card */
         nlog("recorded %s: %d frames, %d dropped, %s", rec_name, frames, dropped, ok ? "ok" : "PROBLEM");
-        if (ok) say("Saved %s, %.1f s", rec_name, frames / (double)FPS);
+        if (!frames) {                   /* stopped before anything was recorded: leave no empty file */
+            char path[400]; snprintf(path, sizeof(path), "%s/%s", clips_dir, rec_name);
+            remove(path);
+            say(ok ? "Too short: nothing recorded" : "Card full or removed: nothing recorded");
+        } else if (ok) say("Saved %s, %.1f s", rec_name, frames / (double)FPS);
         else say("Card full or removed: %s stops at %.1f s", rec_name, frames / (double)FPS);
         scan_clips();
         return;
@@ -315,6 +479,7 @@ static void press(int b)
     if (b < 0) return;
     held[b] = 1;
     held_since[b] = clock_now();
+    if (browse) { browse_press(b); return; }
     const ProcDef *d = &PROC_DEF[sel];
     if (looks_open) {
         int n = looks_count(), ask = look_ask;
@@ -370,7 +535,7 @@ static void press(int b)
     } break;
     case B_L1: if (nclips) open_clip(cur_clip - 1, -1); break;
     case B_R1: if (nclips) open_clip(cur_clip + 1, 1); break;
-    case B_START: rec_toggle(); break;
+    case B_START: start_used = 0; break;       /* tap: record; hold: CLIPS (see hands) */
     case B_SELECT: select_used = 0; break;     /* tap: hide the text; hold: settings (see hands) */
     }
 }
@@ -378,6 +543,12 @@ static void press(int b)
 static void release(int b)
 {
     if (b < 0) return;
+    if (browse) {
+        if ((b == B_L2 || b == B_R2) && quit_warned) { quit_warned = 0; toast[0] = 0; }
+        held[b] = 0;
+        return;
+    }
+    if (b == B_START && held[b] && !start_used) rec_toggle();
     if (b == B_MENU && held[b]) {
         if (clock_now() - held_since[b] < 1.2) open_menu();
     }
@@ -492,7 +663,7 @@ static float shape_stick(float v)
 /* the sticks and triggers move the selected process's settings: like turning knobs, they stay where you leave them */
 static void hands(float dt)
 {
-    Proc *p = &pr[sel];
+    Proc *p = &pr[sel], behind = *p;
     float rx = shape_stick(stick_rx), ry = shape_stick(stick_ry), lx = shape_stick(stick_lx), ly = shape_stick(stick_ly);
     if (rx || ry || lx || ly) {
         p->x = clampf(p->x + rx * .45f * dt, 0, 1);
@@ -503,6 +674,7 @@ static void hands(float dt)
     if (rx || ry || lx || ly || held[B_L2] || held[B_R2]) touched = sel;
     if (held[B_L2]) p->amt = clampf(p->amt - .6f * dt, 0, 1);
     if (held[B_R2]) p->amt = clampf(p->amt + .6f * dt, 0, 1);
+    if (browse) *p = behind;             /* nothing moves behind the CLIPS screen */
     /* menu rows repeat when held */
     static double next_rep;
     double now = clock_now();
@@ -519,11 +691,20 @@ static void hands(float dt)
         look_row = (look_row + looks_count() + (dirb == B_UP ? -1 : 1)) % looks_count();
     }
     if (held[B_MENU] && now - held_since[B_MENU] > 1.6) running = 0;   /* hold MENU to leave */
-    if (held[B_SELECT] && !select_used && now - held_since[B_SELECT] > 1.0) {   /* hold SELECT: settings */
+    if (browse && (dirb == B_UP || dirb == B_DOWN) && now - held_since[dirb] > .4 && now > next_rep) {
+        next_rep = now + .09;
+        browse_move(dirb == B_UP ? -1 : 1);
+    }
+    if (!browse && held[B_START] && !start_used && now - held_since[B_START] > .6) {   /* hold START: CLIPS */
+        start_used = 1;
+        if (rec) say("Recording: tap START to stop first");
+        else browse_open();
+    }
+    if (!browse && held[B_SELECT] && !select_used && now - held_since[B_SELECT] > 1.0) {   /* hold SELECT: settings */
         select_used = 1;
         open_menu();
     }
-    if (held[B_X] && !x_used && now - held_since[B_X] > .6) { x_used = 1; open_looks(); }   /* hold X: looks */
+    if (!browse && held[B_X] && !x_used && now - held_since[B_X] > .6) { x_used = 1; open_looks(); }   /* hold X: looks */
     if (held[B_L2] && held[B_R2]) {                                     /* hold L2 + R2 to leave */
         double since = held_since[B_L2] > held_since[B_R2] ? held_since[B_L2] : held_since[B_R2];
         if (now - since > 1.5) running = 0;
@@ -585,6 +766,90 @@ static void fit(char *b, float size, float w)
 }
 
 static float txt(float k, float x, float y, float s, uint32_t c, const char *str) { return hud_text(x * k, y * k, s * k, c, str) / k; }
+
+static void draw_browse(int sw, int sh, double now)
+{
+    float k = sh / 768.f, W = sw / k;
+    char b[300];
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glViewport(0, 0, sw, sh);
+    glClearColor(.035f, .035f, .04f, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    hud_begin(sw, sh);
+#define R(x, y, w, h, c) hud_rect((x) * k, (y) * k, (w) * k, (h) * k, c)
+#define T(x, y, s, c, str) txt(k, x, y, s, c, str)
+    R(0, 0, W, 58, C_PANEL); R(0, 58, W, 1, C_LINE);
+    T(24, 13, 30, C_AMBER, "CLIPS");
+    if (nclips) { snprintf(b, sizeof(b), "%d of %d", brow_row + 1, nclips); T(W - 24 - hud_text_w(20 * k, b) / k, 19, 20, C_DIM, b); }
+    float lx = 24, lw = W - 24 - 420, sx = W - 24 - 360, sy = 84;
+    if (!nclips) {
+        T(lx, 100, 26, C_TEXT, "No videos yet");
+        T(lx, 150, 20, C_DIM, "Copy MP4 or MOV files into Apps/RASTER/clips on the SD card.");
+        T(lx, 182, 20, C_DIM, "720p or 1080p at 30 fps works best.");
+    }
+    /* lines: a heading before your videos and one before the recordings */
+    int first_rec = nclips;
+    for (int i = nclips - 1; i >= 0; i--) if (is_rec(clip[i])) first_rec = i;
+    int h1 = first_rec > 0, h2 = first_rec < nclips, lines = nclips + h1 + h2, vis = 15;
+#define LINE_OF(i) ((i) + h1 + ((i) >= first_rec && h2 ? 1 : 0))
+    if (!h1 && h2) lines = nclips + 1;
+    int top = nclips ? LINE_OF(brow_row) - vis / 2 : 0;
+    if (top > lines - vis) top = lines - vis;
+    if (top < 0) top = 0;
+    const float rh = 40;
+#define AT(l) (74 + ((l) - top) * rh)
+#define SEEN(l) ((l) >= top && (l) < top + vis)
+    if (nclips && h1 && SEEN(0)) T(lx, AT(0) + 10, 16, C_DIM, "MY VIDEOS");
+    if (nclips && h2 && SEEN(LINE_OF(first_rec) - 1)) T(lx, AT(LINE_OF(first_rec) - 1) + 10, 16, C_DIM, "RECORDINGS");
+    for (int i = 0; i < nclips; i++) {
+        int l = LINE_OF(i), s = i == brow_row;
+        if (!SEEN(l)) continue;
+        float y = AT(l);
+        const Info *f = info_for(clip[i]);
+        int bad = f && f->v.why[0];
+        if (s) { R(lx - 8, y, lw + 16, rh - 2, 0xffb02e30u); R(lx - 8, y, 4, rh - 2, C_AMBER); }
+        float room = lw - 16 - 90;
+        int isa = vid && i == cur_clip, isb = !strcmp(clip[i], b_pick);
+        if (isa) { R(lx + 8, y + 7, 24, 24, C_TEAL); T(lx + 13.5f, y + 7, 22, 0x0b0b0cff, "A"); }
+        if (isb) { float x = lx + 8 + (isa ? 28 : 0); R(x, y + 7, 24, 24, C_AMBER); T(x + 5.5f, y + 7, 22, 0x0b0b0cff, "B"); }
+        float nx = lx + 8 + (isa ? 32 : 0) + (isb ? 32 : 0);
+        snprintf(b, sizeof(b), "%s", clip[i]); fit(b, 22, room - (nx - lx - 8));
+        T(nx, y + 6, 22, bad ? C_DIM : s ? C_AMBER : C_TEXT, b);
+        if (bad) snprintf(b, sizeof(b), "can't play"); else if (f) snprintf(b, sizeof(b), "%d:%02d", (int)(f->v.dur + .5) / 60, (int)(f->v.dur + .5) % 60); else b[0] = 0;
+        T(lx + lw - 4 - hud_text_w((bad ? 14 : 18) * k, b) / k, y + (bad ? 12 : 9), bad ? 14 : 18, bad ? C_RED : C_DIM, b);
+    }
+    if (lines > vis) { R(lx + lw + 14, 74, 4, vis * rh, 0x26262aff); R(lx + lw + 14, 74 + (float)top / lines * vis * rh, 4, (float)vis / lines * vis * rh, C_DIM); }
+    int show = 0;
+    if (nclips) {
+        const Info *f = info_for(clip[brow_row]);
+        int ready = !strcmp(still_name, clip[brow_row]);
+        show = ready && still_ok;
+        hud_frame((sx - 1) * k, (sy - 1) * k, 362 * k, 272 * k, k, C_LINE);
+        if (!show) { const char *m = ready ? "no picture" : "..."; T(sx + 180 - hud_text_w(20 * k, m) / k / 2, sy + 122, 20, C_DIM, m); }
+        float y = sy + 290;
+        if (f) {
+            if (f->v.w) { snprintf(b, sizeof(b), "%d x %d", f->v.w, f->v.h); if (f->v.fps > 0) snprintf(b + strlen(b), sizeof(b) - strlen(b), ", %.0f fps", f->v.fps); T(sx, y, 20, C_TEXT, b); y += 30; }
+            snprintf(b, sizeof(b), "%.1f MB", f->bytes / 1048576.0); T(sx, y, 20, C_DIM, b); y += 30;
+            if (f->v.why[0]) T(sx, y, 18, C_RED, f->v.why);
+        }
+    }
+    R(0, 700, W, 68, C_PANEL); R(0, 700, W, 1, C_LINE);
+    T(24, 722, 20, C_TEXT, !nclips ? "A test picture" : vid ? "A open   B back   Y use as clip B" : "A open   Y use as clip B");
+    T(W - 24 - hud_text_w(16 * k, "hold L2+R2 to quit") / k, 725, 16, C_DIM, "hold L2+R2 to quit");
+    if (toast[0] && now < toast_until) {
+        snprintf(b, sizeof(b), "%s", toast); fit(b, 22, W - 64);
+        float w = hud_text_w(22 * k, b) / k + 40, x = W / 2 - w / 2;
+        R(x, 640, w, 42, 0x09090af8u); hud_frame(x * k, 640 * k, w * k, 42 * k, k, C_AMBER);
+        T(x + 20, 649, 22, C_WHITE, b);
+    }
+#undef R
+#undef T
+#undef AT
+#undef SEEN
+#undef LINE_OF
+    hud_end();
+    if (show) engine_blit_rect(still_tex, (int)(sx * k), (int)(sh - (sy + 270) * k), (int)(360 * k), (int)(270 * k));
+}
 
 static void draw_hud(int sw, int sh, double now, float fps)
 {
@@ -675,7 +940,7 @@ static void draw_hud(int sw, int sh, double now, float fps)
         R(bxp + 36.5f, byp, 1, 74, C_LINE); R(bxp, byp + 36.5f, 74, 1, C_LINE);
         R(bxp + 5 + p->x * 64 - 5, byp + 5 + (1 - p->y) * 64 - 5, 10, 10, C_AMBER);
 
-        T(16, 768 - 30, 14, 0xa3a19aff, "A on/off  B reset  X freeze (hold: LOOKS)  Y nudge  UP/DN mode  L1/R1 clip  START rec  SELECT hide (hold: settings)  L2+R2 quit");
+        T(16, 768 - 30, 13, 0xa3a19aff, "A on/off  B reset  X freeze (hold: looks)  Y nudge  UP/DN mode  L1/R1 clip  START rec (hold: CLIPS)  SELECT hide (hold: settings)  L2+R2 quit");
 
         if (menu_open) {
             float mx = W - 470, my = 60, mw = 454, mh = y0 - 74;
@@ -760,6 +1025,7 @@ static void test_shot(int sw, int sh, const char *name)
 static void test_tick(int frame, int sw, int sh)
 {
     static const struct { int f; char act; int arg; const char *name; } S[] = {
+        { 20, 'p', B_A, 0 }, { 21, 'r', B_A, 0 },      /* CLIPS: open the first one */
         { 30, 's', 0, "01_start" },
         { 32, 'p', B_RIGHT, 0 }, { 33, 'r', B_RIGHT, 0 }, { 34, 'p', B_A, 0 }, { 35, 'r', B_A, 0 },
         { 36, 'y', -1, 0 }, { 60, 'y', 0, 0 }, { 61, 'x', 1, 0 }, { 75, 'x', 0, 0 },
@@ -870,8 +1136,14 @@ int main(int argc, char **argv)
 
     scan_clips();
     nlog("clips in %s: %d", clips_dir, nclips);
-    if (nclips) open_clip(0, 1);
-    else { snprintf(toast, sizeof(toast), "No clips yet: put videos in Apps/RASTER/clips"); toast_stays = 1; }
+    glGenTextures(1, &still_tex);
+    glBindTexture(GL_TEXTURE_2D, still_tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, TW, TH, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    browse_open();                       /* nothing plays until a clip is chosen */
 
     static uint8_t frame_px[PW * PH * 4];
     double last = clock_now(), step_at = last, last_step = last, stat_at = last + 10, stat_from = last;
@@ -970,7 +1242,7 @@ int main(int argc, char **argv)
          * per step, waiting for every frame, so a recording never skips even if the Brick
          * falls behind (then the recording is smoother than what you saw). Live: keeps up
          * with real time. */
-        int step = now >= step_at;
+        int step = now >= step_at && !browse;
         if (step) {
             double sdt = rec ? 1.0 / FPS : now - last_step;
             if (sdt > .1) sdt = .1;
@@ -1018,9 +1290,14 @@ int main(int argc, char **argv)
             }
         }
 
-        check_picture(now);
-        engine_blit(engine_output(), sw, sh);
-        draw_hud(sw, sh, now, fps);
+        if (browse) {
+            browse_tick(now);
+            draw_browse(sw, sh, now);
+        } else {
+            check_picture(now);
+            engine_blit(engine_output(), sw, sh);
+            draw_hud(sw, sh, now, fps);
+        }
 #ifdef RASTER_TEST
         { static int tf; test_tick(++tf, sw, sh); }
 #endif
@@ -1043,6 +1320,9 @@ int main(int argc, char **argv)
     }
 
     if (rec) rec_toggle();
+    job.quit = 1;
+    job_collect(1);
+    for (int i = 0; i < ninfos; i++) free(infos[i]);
     video_close(vidb);
     video_close(vid);
     if (pad) SDL_GameControllerClose(pad);
