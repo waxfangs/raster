@@ -204,6 +204,12 @@ static const char *FS_COPY =
     "uniform sampler2D u_in;\n"
     "void main(){ gl_FragColor = vec4(texture2D(u_in, v_uv).rgb, 1.0); }\n";
 
+/* the same, with the dark parts lifted (only for the Brick's screen, never for recordings) */
+static const char *FS_LIFT =
+    "uniform sampler2D u_in;\n"
+    "uniform float u_k;\n"
+    "void main(){ vec3 c = texture2D(u_in, v_uv).rgb; gl_FragColor = vec4(mix(c, sqrt(c), u_k), 1.0); }\n";
+
 /* a test picture for when there are no clips: bars, a ring and moving stripes */
 static const char *FS_PATTERN =
     "void main(){\n"
@@ -613,7 +619,7 @@ static const char *FS_SCAN =
 typedef struct { GLuint tex, fbo; int w, h; } Target;
 
 enum { P_COPY, P_PATTERN, P_TIME, P_BEND, P_FEED, P_COLOR, P_LIMIT,
-       P_MIX, P_TILE, P_PAT, P_PATUSE, P_GEO, P_MIR, P_KEY, P_SORT, P_BLOCK, P_MOTION, P_MOSH, P_DITHER, P_SCAN, P_N };
+       P_MIX, P_TILE, P_PAT, P_PATUSE, P_GEO, P_MIR, P_KEY, P_SORT, P_BLOCK, P_MOTION, P_MOSH, P_DITHER, P_SCAN, P_LIFT, P_N };
 static GLuint prog[P_N];
 static GLuint quad;
 static Target src, atlas, work[2], fbout[2], lim[2];
@@ -726,10 +732,10 @@ int engine_init(int w, int h, int max_history)
     W = w; H = h;
     const char *fs[P_N] = { FS_COPY, FS_PATTERN, FS_TIME, FS_BEND, FS_FEED, FS_COLOR, FS_LIMIT,
                             FS_MIX, FS_TILE, FS_PAT, FS_PATUSE, FS_GEO, FS_MIR, FS_KEY, FS_SORT, FS_BLOCK,
-                            FS_MOTION, FS_MOSH, FS_DITHER, FS_SCAN };
+                            FS_MOTION, FS_MOSH, FS_DITHER, FS_SCAN, FS_LIFT };
     static const char *names[P_N] = { "copy", "pattern", "time", "bend", "feed", "color", "limit",
                                       "mix", "tile", "pat", "patuse", "geo", "mir", "key", "sort", "block",
-                                      "motion", "mosh", "dither", "scan" };
+                                      "motion", "mosh", "dither", "scan", "lift" };
     for (int i = 0; i < P_N; i++)
         if (!(prog[i] = program(fs[i]))) {
             char e2[512];
@@ -1239,9 +1245,13 @@ void engine_blit_rect(GLuint t, int x, int y, int w, int h)
     draw_to(NULL, x, y, w, h, 1);
 }
 
+static float lift;
+void engine_lift(float k) { lift = k; }
+
 void engine_blit(GLuint t, int sw, int sh)
 {
-    use(P_COPY);
+    use(lift > 0 ? P_LIFT : P_COPY);
+    if (lift > 0) glUniform1f(U("u_k"), lift);
     tex(0, "u_in", t);
     draw_to(NULL, 0, 0, sw, sh, 1);
 }

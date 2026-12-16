@@ -14,6 +14,8 @@
 #include <strings.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/ioctl.h>
+#include <fcntl.h>
 #include <sys/statvfs.h>
 #include <SDL.h>
 #include "glmini.h"
@@ -24,7 +26,7 @@
 #include "log.h"
 #include "looks.h"
 
-#define VERSION "0.5.2"
+#define VERSION "0.5.3"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30
@@ -504,6 +506,59 @@ static void rec_toggle(void)
     toast[0] = 0;
 }
 
+/* ---------- the Brick's screen: click the left stick for brighter ---------- */
+
+#define LCD_SET 0x102                    /* Allwinner's display driver: backlight, 0..255 */
+#define LCD_GET 0x103
+static int light, lcd_was = -1;          /* 0 normal, 1 bright, 2 brightest; the Brick's own backlight */
+
+static int lcd(int cmd, int value)
+{
+    int fd = open("/dev/disp", O_RDWR | O_CLOEXEC);
+    if (fd < 0) return -1;
+    unsigned long p[4] = { 0, (unsigned long)value, 0, 0 };
+    int r = ioctl(fd, cmd, p);
+    close(fd);
+    return r;
+}
+
+static void put_number(const char *path, int n) { FILE *f = fopen(path, "w"); if (f) { fprintf(f, "%d\n", n); fclose(f); } }
+static int get_number(const char *path) { int n = -1; FILE *f = fopen(path, "r"); if (f) { if (fscanf(f, "%d", &n) != 1) n = -1; fclose(f); } return n; }
+
+static void light_apply(void)
+{
+    int known = lcd_was > 0 && lcd_was <= 255;
+    if (known) lcd(LCD_SET, light ? 255 : lcd_was);
+    /* when the backlight can't go up (or already was), the picture is lifted instead */
+    engine_lift(light == 2 ? .75f : light == 1 && (!known || lcd_was > 230) ? .35f : 0);
+}
+
+static void light_start(void)
+{
+    int left = get_number(".light-was");             /* a run that didn't finish left it bright */
+    lcd_was = left > 0 ? left : lcd(LCD_GET, 0);
+    nlog("backlight: %d of 255", lcd_was);
+    if (lcd_was > 0) put_number(".light-was", lcd_was);
+    light = get_number("light.cfg");
+    if (light < 0 || light > 2) light = 0;
+    light_apply();
+}
+
+static void light_next(void)
+{
+    static const char *n[3] = { "Screen: normal", "Screen: bright", "Screen: brightest" };
+    light = (light + 1) % 3;
+    light_apply();
+    put_number("light.cfg", light);
+    say("%s", n[light]);
+}
+
+static void light_end(void)
+{
+    if (lcd_was > 0 && lcd_was <= 255) lcd(LCD_SET, lcd_was);
+    remove(".light-was");
+}
+
 /* ---------- undo ---------- */
 
 /* Every change is one step: a button press, or a stick or trigger moved and let go.
@@ -725,6 +780,7 @@ static void pad_raw_event(const SDL_Event *e)
             if (m->type != SRC_BTN || m->idx != e->jbutton.button) continue;
             int down = e->type == SDL_JOYBUTTONDOWN;
             if (p < B_COUNT) { if (down) press(p); else release(p); }
+            else if (p == P_L3 && down) light_next();
         } else if (e->type == SDL_JOYHATMOTION) {
             if (m->type != SRC_HAT || m->idx != e->jhat.hat || p >= B_COUNT) continue;
             int on = (e->jhat.value & m->val) != 0;
@@ -1310,6 +1366,7 @@ int main(int argc, char **argv)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    light_start();
     browse_open();                       /* nothing plays until a clip is chosen */
 
     static uint8_t frame_px[PW * PH * 4];
@@ -1335,6 +1392,7 @@ int main(int argc, char **argv)
                 input_log("pad button %d (%s) -> %s", e.cbutton.button,
                           SDL_GameControllerGetStringForButton((SDL_GameControllerButton)e.cbutton.button),
                           cbutton_to_btn(e.cbutton.button) >= 0 ? BNAME[cbutton_to_btn(e.cbutton.button)] : "nothing");
+                if (e.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK) light_next();
                 press(cbutton_to_btn(e.cbutton.button));
                 break;
             case SDL_CONTROLLERBUTTONUP: release(cbutton_to_btn(e.cbutton.button)); break;
@@ -1363,6 +1421,7 @@ int main(int argc, char **argv)
                     break;
                 }
                 if (pad_learned) { pad_raw_event(&e); break; }
+                if (e.type == SDL_JOYBUTTONDOWN && e.jbutton.button == 9) light_next();      /* the usual place for a left stick click */
                 for (int b = 0; b < B_COUNT; b++)
                     if (raw_btn[b] == e.jbutton.button) { if (e.type == SDL_JOYBUTTONDOWN) press(b); else release(b); }
                 break;
@@ -1502,6 +1561,7 @@ int main(int argc, char **argv)
     if (joy) SDL_JoystickClose(joy);
     SDL_GL_DeleteContext(ctx);
     SDL_Quit();
+    light_end();
     nlog("bye");
     nlog_close();
     return 0;

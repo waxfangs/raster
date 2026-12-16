@@ -38,6 +38,9 @@ UNDO: hold Y to take back your last change, and keep holding to go further back 
 SLOW MOTION is smoothest with clips filmed at 60, 120 or 240 fps. Reverse can pause for a
 moment when it starts, while the Brick reads that part of the clip.
 
+SCREEN BRIGHTNESS: click the left stick in for bright, brightest, and back to normal. It's
+only for the Brick's screen: recordings come out the same.
+
 CLIPS is the first screen, and nothing plays until you choose. Up / down picks, A opens,
   B goes back, Y makes a clip the second one (B) for KEY. From the visuals, hold START.
 

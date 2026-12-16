@@ -82,6 +82,7 @@ float clip_speed(const Proc *p);                  /* CLIP: 0.125 .. 2 */
 GLuint engine_output(void);
 void engine_read(uint8_t *rgba);                  /* the output, top row first */
 void engine_blit(GLuint tex, int sw, int sh);     /* draw a texture over the whole screen */
+void engine_lift(float k);                        /* engine_blit lifts dark parts: 0 = not at all */
 void engine_blit_rect(GLuint tex, int x, int y, int w, int h);   /* ... or a part of it (y from the bottom) */
 void engine_clear_feedback(void);
 /* a rough look at the source and the output (16 x 12 points), to notice a black or stuck picture */
