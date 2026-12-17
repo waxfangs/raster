@@ -29,7 +29,7 @@
 #include "bloop.h"
 #include "cam.h"
 
-#define VERSION "0.10.0"
+#define VERSION "0.10.1"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30
@@ -350,8 +350,11 @@ static int load_clip(int k)
 /* L1/R1: the next one that plays */
 static void open_clip(int i, int dir)
 {
-    for (int tries = 0; tries < nclips; tries++, i += dir)
-        if (load_clip(((i % nclips) + nclips) % nclips)) return;
+    for (int tries = 0; tries < nclips; tries++, i += dir) {
+        int k = ((i % nclips) + nclips) % nclips;
+        if (camb && is_cam(clip[k])) continue;         /* it's clip B now: going past it mustn't end the mix */
+        if (load_clip(k)) return;
+    }
 }
 
 /* ---------- the CLIPS screen ---------- */
@@ -1557,7 +1560,7 @@ static void draw_hud(int sw, int sh, double now, float fps)
             x += T(x, 11, 22, C_TEXT, b) + 24;
             if (has_b) {
                 int hold = pr[PR_KEY].v[KEY_ROW_HOLD] >= 1;
-                const char *tag = hold ? "HELD" : camb ? "LIVE" : !bloop_ready(bl) ? NULL
+                const char *tag = hold ? "HELD" : camb ? (cam.live ? "LIVE" : "WAITING") : !bloop_ready(bl) ? NULL
                                 : (int)pr[PR_KEY].v[KEY_ROW_FROM] == KEY_FROM_BOUNCE ? "BOUNCE" : "LOOP";
                 R(x, 11, 26, 26, C_AMBER);
                 T(x + 6, 11, 24, 0x0b0b0cff, "B");

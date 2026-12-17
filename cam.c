@@ -74,6 +74,7 @@ static struct {
     Mode mode[MAX_MODES];
     int nmodes, at, worked, again, rounds, no_open;
     int lenient, loose, no_end;          /* take damaged pictures; take untidy JPEGs; take ones without an end mark */
+    int proven, saw_bad;                 /* the mode that ran well for a while (-1: none yet); damaged pictures came */
     int tried, back_to; double before;   /* trying the small size, once, if the first choice is slow */
     double next_try;
     uint8_t *data; size_t data_n;
@@ -347,8 +348,8 @@ static void look_around(void)
     if (C.cur < 0 && cam >= 0) {                         /* a new camera, or the same one back again */
         C.cur = cam;
         C.cur_id = C.node[cam].id;
-        C.at = C.worked = C.again = C.rounds = C.no_open = C.lenient = C.loose = C.no_end = C.tried = 0;
-        C.back_to = -1;
+        C.at = C.worked = C.again = C.rounds = C.no_open = C.lenient = C.loose = C.no_end = C.tried = C.saw_bad = 0;
+        C.back_to = C.proven = -1;
         C.next_try = now_s() + .3;                       /* it has only just woken up */
         pthread_mutex_lock(&C.mu);
         snprintf(C.info.name, sizeof(C.info.name), "%s", C.node[cam].name);
@@ -560,6 +561,7 @@ static int run_mode(int fd, const Mode *m)
         if (e && unplugged(e)) { end = END_GONE; break; }
         if (newest < 0) {
             bad_run += broken;
+            if (broken) C.saw_bad = 1;
             if (e || (ev & (POLLERR | POLLHUP | POLLNVAL))) {    /* not a picture, an error: give it a moment */
                 if (++trouble > 20) { end = END_STALL; break; }
                 usleep(50000);
@@ -587,10 +589,11 @@ static int run_mode(int fd, const Mode *m)
         pthread_mutex_unlock(&C.mu);
         if (!ok) {
             bad_run++;
+            C.saw_bad = 1;
             end_run = no_end ? end_run + 1 : 0;
             if (end_run == 8 && !C.no_end) { C.no_end = 1; clog_("its pictures come without an end mark: fine, using them"); }
             /* JPEGs that all break a small rule can still look fine */
-            if (!made && bad_run == 20 && is_jpeg(pf.pixelformat) && !C.loose) { C.loose = 1; avcodec_free_context(&C.dec); clog_("every picture breaks a rule: taking them as they are"); }
+            if (!made && C.proven < 0 && bad_run == 20 && is_jpeg(pf.pixelformat) && !C.loose) { C.loose = 1; avcodec_free_context(&C.dec); clog_("every picture breaks a rule: taking them as they are"); }
             continue;
         }
         good_at = c1;
@@ -608,13 +611,15 @@ static int run_mode(int fd, const Mode *m)
         if (!judged && c1 - first > 5) {
             double got = arrived / (c1 - first), ms = spent * 1000 / (made > 1 ? made - 1 : 1);
             judged = 1;
+            if (C.back_to < 0) C.proven = C.at;          /* from now on it's this one, whatever happens */
             C.again = 0;                                 /* it runs well: a hiccup later isn't held against it */
             clog_("it gives %.1f pictures a second, %.1f ms of work each", got, ms);
             if (ms > 0 && got > 1000 / ms) got = 1000 / ms;
             if (C.back_to >= 0) {                        /* this is the small one: was it worth it? */
                 int b = C.back_to;
                 C.back_to = -1;
-                if (got < C.before * 1.25 && !steady) { clog_("no better: back to the first choice"); C.at = b; C.worked = 0; end = END_OTHER; break; }
+                if (got >= C.before * 1.25 || steady) C.proven = C.at;
+                else { clog_("no better: back to the first choice"); C.at = b; C.worked = 0; end = END_OTHER; break; }
             } else if (!C.tried && got < 18 && !steady) {
                 for (int i = 0; i < C.nmodes; i++) {
                     const Mode *o = &C.mode[i];
@@ -638,6 +643,7 @@ out:
     for (int i = 0; i < nbuf; i++) sys_munmap(buf[i].p, buf[i].n);
     pthread_mutex_lock(&C.mu);
     C.info.live = 0;
+    C.fresh = 0;                                         /* opened again later, it mustn't begin with an old picture */
     pthread_mutex_unlock(&C.mu);
     return end;
 }
@@ -662,6 +668,14 @@ static void run_camera(void)
     if (end == END_GONE) { clog_("unplugged"); C.node[C.cur].verdict = V_RETRY; C.node[C.cur].tries = 0; C.cur = -1; return; }
     if (end == END_IDLE) { clog_("stopped: not in use"); return; }
     if (end == END_QUIT || end == END_OTHER) return;
+    /* it has run well before: the camera has only gone quiet, so wait for it, at the same size and as strict as before */
+    if (C.proven >= 0 && C.at == C.proven) {
+        C.again++;
+        C.next_try = now_s() + (C.again < 3 ? .3 : 1.5);
+        if (C.again == 3) clog_("it has gone quiet; it keeps trying the same way");
+        if (C.again >= 3) { pthread_mutex_lock(&C.mu); C.info.failed = 1; pthread_mutex_unlock(&C.mu); }
+        return;
+    }
     /* it didn't start, or it stopped: the same again if it has worked, else the next best */
     if (end == END_STALL && C.worked && C.again++ < 2) { C.next_try = now_s() + .3; return; }
     C.again = C.worked = 0;
@@ -671,8 +685,9 @@ static void run_camera(void)
     if (C.at >= C.nmodes || C.at >= 8) {
         C.at = 0;
         C.next_try = now_s() + 3;
-        if (!C.rounds++) { C.lenient = 1; clog_("nothing gave a whole picture: trying again, taking damaged ones too"); }
-        else if (C.rounds == 2) clog_("still no picture; it keeps trying");
+        /* (a camera that sends nothing at all is only slow to wake up: no reason to take damaged ones) */
+        if (C.saw_bad && !C.lenient) { C.lenient = 1; clog_("nothing gave a whole picture: trying again, taking damaged ones too"); }
+        if (++C.rounds == 2) clog_("still no picture; it keeps trying");
         pthread_mutex_lock(&C.mu);
         C.info.failed = 1;
         pthread_mutex_unlock(&C.mu);

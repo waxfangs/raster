@@ -60,6 +60,7 @@ CAMERA: live video from a USB camera.
   Speed and reverse are off for live video. If the camera is unplugged, its last picture
   stays; plug it in, choose PC Camera again, and it carries on by itself. With the camera,
   a recording follows the clock, so if the Brick falls behind some frames are doubled.
+  With the camera as clip B, L1/R1 go through your clips and leave the mix alone.
   RASTER picks 640x480 or 320x240, whichever is smoother, MJPEG or YUYV. If the camera
   doesn't show up: quit RASTER, then look in raster-log.txt, the "camera:" lines.
 

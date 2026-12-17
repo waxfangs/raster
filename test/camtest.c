@@ -192,6 +192,34 @@ int main(void)
     CHECK(!info().live || fakecam[1].starts > 1, "stopped sending: noticed");
     fakecam[1].stall = 0;
     CHECK(watch(6, 1), "and back when it sends again");
+    away(1);
+
+    /* quiet for a long time after running well: the same size again, and still no broken pictures */
+    FakeCam qu = { .name = "Quiet Cam", .mode = { { MJ, 640, 480, 30 }, { MJ, 320, 240, 30 }, { MJ, 160, 120, 30 } }, .nmodes = 3, .bad_every = 2, .bad_kind = 2 };
+    fake_plug(1, &qu); cam_want(1, 0); watch(7, 0);
+    fakecam[1].stall = 1; watch(32, 0);
+    CHECK(info().failed && !info().live, "quiet for long: said so");
+    fakecam[1].stall = 0; torn = 0;
+    CHECK(watch(6, 1), "quiet for long: back by itself");
+    n = watch(3, 0);
+    CHECK(fakecam[1].now_w == 640, "quiet for long: the same size again, got %d", fakecam[1].now_w);
+    CHECK(n > 25 && n < 60, "quiet for long: broken pictures still left out (%d shown)", n);
+    CHECK(!info().failed, "quiet for long: no complaint any more");
+    away(1);
+
+    /* slow to wake up at the very start: broken pictures are still left out afterwards */
+    FakeCam wa = { .name = "Waking Cam", .mode = { { MJ, 640, 480, 30 } }, .nmodes = 1, .bad_every = 2, .bad_kind = 2, .stall = 1 };
+    fake_plug(1, &wa); cam_want(1, 0); watch(18, 0);
+    fakecam[1].stall = 0; watch(6, 1);
+    n = watch(3, 0);
+    CHECK(n > 25 && n < 60, "slow to wake up: broken pictures left out (%d shown)", n);
+    /* closed for a while, then opened: not an old picture first */
+    cam_want(0, 0); sleep(6);
+    fakecam[1].stall = 1; cam_want(1, 0);
+    CHECK(watch(1, 1) == 0, "opened again: no old picture first");
+    away(1);
+
+    fake_plug(1, &st); cam_want(1, 0); watch(2, 1);
     /* not wanted any more: it's stopped, after a little while */
     cam_want(0, 0); sleep(5);
     CHECK(fake_opens == 0, "not wanted: closed");
