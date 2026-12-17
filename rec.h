@@ -9,6 +9,7 @@ Rec *rec_start(const char *path, int w, int h, int fps, char *why, int why_n);
 /* hands over one frame (w x h RGBA, top row first). Waits up to wait_ms if the
  * encoder is behind; returns 0 if the frame had to be dropped. */
 int rec_push(Rec *r, const uint8_t *rgba, int wait_ms);
+int rec_room(Rec *r);                 /* frames rec_push can take now without waiting */
 int rec_frames(Rec *r);
 int rec_dropped(Rec *r);
 int rec_failed(Rec *r);                             /* 1: writing stopped working (card full or removed) */

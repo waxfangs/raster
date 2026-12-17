@@ -162,6 +162,14 @@ int rec_push(Rec *r, const uint8_t *rgba, int wait_ms)
     return 1;
 }
 
+int rec_room(Rec *r)
+{
+    pthread_mutex_lock(&r->mu);
+    int n = NBUF - r->n;
+    pthread_mutex_unlock(&r->mu);
+    return n;
+}
+
 int rec_frames(Rec *r) { return r->frames; }
 int rec_dropped(Rec *r) { return r->dropped; }
 

@@ -4,3 +4,5 @@ dist/
 stills/
 third/ffmpeg-arm64/
 *.ppm
+camtest
+camtest-log.txt

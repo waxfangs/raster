@@ -6,7 +6,7 @@ ifeq ($(shell uname -m),aarch64)
 CFLAGS += -mcpu=cortex-a53
 endif
 FF  ?= third/ffmpeg-arm64
-SRC  = main.c engine.c looks.c gl.c hud.c video.c rec.c snap.c log.c bloop.c
+SRC  = main.c engine.c looks.c gl.c hud.c video.c rec.c snap.c log.c bloop.c cam.c
 FFLIBS = $(FF)/lib/libavformat.a $(FF)/lib/libavcodec.a $(FF)/lib/libswscale.a $(FF)/lib/libavutil.a
 
 raster: $(SRC) $(wildcard *.h)
@@ -29,7 +29,11 @@ enginetest: test/enginetest.c engine.c looks.c gl.c engine.h glmini.h
 blooptest: test/blooptest.c bloop.c bloop.h
 > $(CC) -O2 -Wall -Wextra -std=gnu99 -o $@ test/blooptest.c bloop.c -lm
 
+# the camera with a pretend one: both formats, odd sizes, broken pictures, unplugging
+camtest: test/camtest.c test/fakecam.h test/fakecam_ctl.h cam.c cam.h video.c video.h log.c
+> $(CC) -O2 -g -Wall -Wextra -std=gnu99 -DCAM_FAKE $(CAMTEST_FLAGS) -I. -I$(FF)/include -o $@ test/camtest.c cam.c video.c log.c $(FFLIBS) -lpthread -lm
+
 clean:
-> rm -rf raster dist enginetest blooptest
+> rm -rf raster dist enginetest blooptest camtest
 
 .PHONY: trimui clean

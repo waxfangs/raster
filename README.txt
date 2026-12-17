@@ -1,4 +1,4 @@
-RASTER 0.9 - a video processor for the TrimUI Brick Pro (unit 1)
+RASTER 0.10 - a video processor for the TrimUI Brick Pro (unit 1)
 
 INSTALLING: merge the Apps folder onto the SD card. If your computer or iPad asks to
 "Replace" the Apps folder, don't: that would delete your other apps and clips. Open
@@ -47,6 +47,21 @@ only for the Brick's screen: recordings come out the same.
 
 CLIPS is the first screen, and nothing plays until you choose. Up / down picks, A opens,
   B goes back, Y makes a clip the second one (B) for KEY. From the visuals, hold START.
+
+CAMERA: live video from a USB camera.
+  1. Plug it into the USB-C port. On the camera's own menu choose PC Camera (not saved
+     files). RASTER can be open already: it keeps looking.
+  2. CAMERA appears at the top of CLIPS, with its live picture. A opens it, like a clip.
+     Every process, LOOKS, MORPH, LOOP, SNAPSHOT and recording work on it.
+  3. As clip B: press Y on CAMERA, and open a clip with A. Or the other way round: open
+     CAMERA with A, and press Y on a clip to blend in a loop of it.
+  SELECT + left/right   mirror          X   FREEZE: hold this picture, press again: live
+  SELECT + up/down      flip            (mirror and flip are remembered)
+  Speed and reverse are off for live video. If the camera is unplugged, its last picture
+  stays; plug it in, choose PC Camera again, and it carries on by itself. With the camera,
+  a recording follows the clock, so if the Brick falls behind some frames are doubled.
+  RASTER picks 640x480 or 320x240, whichever is smoother, MJPEG or YUYV. If the camera
+  doesn't show up: quit RASTER, then look in raster-log.txt, the "camera:" lines.
 
 B LOOP: two videos blended, without the Brick working twice as hard. KEY plays the first
   4 seconds of clip B round and round from memory (a whole clip, if it's shorter), so

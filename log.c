@@ -13,11 +13,13 @@ void nlog(const char *fmt, ...)
     va_list ap;
     va_start(ap, fmt);
     if (lf) {
+        flockfile(lf);       /* (the camera's thread writes here too) */
         va_list cp;
         va_copy(cp, ap);
         vfprintf(lf, fmt, cp);
         va_end(cp);
         fputc('\n', lf);
+        funlockfile(lf);
         fflush(lf);          /* no fsync: waiting for the SD card here made the picture stutter */
     }
     vprintf(fmt, ap);

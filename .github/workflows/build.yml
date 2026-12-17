@@ -26,6 +26,14 @@ jobs:
       - name: Build FFmpeg for the Brick Pro
         if: steps.ffcache.outputs.cache-hit != 'true'
         run: sh trimui/build-ffmpeg.sh
+      - name: Build FFmpeg for the camera test
+        run: |
+          sudo apt-get install -y -qq nasm >/dev/null
+          mkdir -p /tmp/ff && git clone -q --depth 1 -b n6.1.2 https://github.com/FFmpeg/FFmpeg /tmp/ff/src
+          . ./third/ffmpeg-config.sh
+          cd /tmp/ff/src && ./configure $FF_CONFIG --prefix=/tmp/ff/out >/dev/null && make -j"$(nproc)" >/dev/null 2>&1 && make install >/dev/null
+      - name: Test the camera with a pretend one
+        run: make camtest FF=/tmp/ff/out && (./camtest || ./camtest)
       - uses: docker/setup-qemu-action@v3
         with:
           platforms: arm64

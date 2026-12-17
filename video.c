@@ -175,6 +175,15 @@ static int convert(Video *v, AVFrame *f, uint8_t *dst)
     return 1;
 }
 
+/* for the camera: the same cropping and scaling, for pictures that don't come from a file */
+Video *video_scaler(int w, int h)
+{
+    Video *v = calloc(1, sizeof(Video));
+    if (v) { v->W = w; v->H = h; }
+    return v;
+}
+int video_scale(Video *v, struct AVFrame *f, uint8_t *rgba) { return convert(v, f, rgba); }
+
 static void emit(Video *v, AVFrame *f, double t_start)
 {
     int64_t pts = f->best_effort_timestamp;

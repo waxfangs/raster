@@ -90,8 +90,19 @@ trap 'cpu_restore; sync; exit' INT TERM HUP
 cpu_fast
 { echo "--- cpu while RASTER runs"; cpu_report; } >> launch-log.txt 2>&1
 
+# The USB camera driver, if this system keeps it as a separate file (usually it's built in).
+[ -d /sys/module/uvcvideo ] || modprobe uvcvideo >/dev/null 2>&1
+
 ./raster >> launch-log.txt 2>&1
 code=$?
+# For a camera that doesn't show up: what the system itself says about it, all in one log.
+{
+    echo "--- the system's side of USB cameras"
+    [ -d /sys/module/uvcvideo ] && echo "camera driver: there" || echo "camera driver: NOT there"
+    zcat /proc/config.gz 2>/dev/null | grep -E "CONFIG_(USB_VIDEO_CLASS|MEDIA_USB_SUPPORT|VIDEO_V4L2)="
+    ls -l /dev/video* 2>&1
+    dmesg 2>/dev/null | grep -iE "usb|uvc|otg" | tail -n 60
+} >> raster-log.txt 2>&1
 { echo "--- cpu at the end (before putting it back)"; cpu_report; } >> launch-log.txt 2>&1
 cpu_restore
 { echo "--- cpu put back"; cpu_report; } >> launch-log.txt 2>&1

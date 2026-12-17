@@ -33,4 +33,9 @@ void video_describe(Video *v, char *buf, int n);   /* codec, size, rate */
 void video_stats(Video *v, char *buf, int n);      /* decoding speed since the last call */
 void video_close(Video *v);
 
+/* for the camera (cam.c): only the cropping and scaling, one picture at a time (end with video_close) */
+struct AVFrame;
+Video *video_scaler(int w, int h);
+int video_scale(Video *v, struct AVFrame *f, uint8_t *rgba);   /* w x h RGBA; 0 if it can't */
+
 #endif
