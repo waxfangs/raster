@@ -18,8 +18,7 @@ void nlog(const char *fmt, ...)
         vfprintf(lf, fmt, cp);
         va_end(cp);
         fputc('\n', lf);
-        fflush(lf);
-        fsync(fileno(lf));
+        fflush(lf);   /* into the system's hands; synced to the card at the end (and by the launcher) */
     }
     vprintf(fmt, ap);
     putchar('\n');
@@ -27,4 +26,4 @@ void nlog(const char *fmt, ...)
     va_end(ap);
 }
 
-void nlog_close(void) { if (lf) { fclose(lf); lf = NULL; } }
+void nlog_close(void) { if (lf) { fflush(lf); fsync(fileno(lf)); fclose(lf); lf = NULL; } }

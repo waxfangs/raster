@@ -81,16 +81,40 @@ void hud_frame(float x, float y, float w, float h, float t, uint32_t c)
     hud_rect(x, y + t, t, h - 2 * t, c); hud_rect(x + w - t, y + t, t, h - 2 * t, c);
 }
 
-float hud_text_w(float size, const char *s) { return (float)strlen(s) * size * FONT_CW / FONT_CH; }
+/* One character of UTF-8 text (file names): plain ASCII as it is, accented Latin letters
+ * as their plain letter (the font has ASCII only), anything else as one '?'. */
+static int next_glyph(const char **ps)
+{
+    const unsigned char *s = (const unsigned char *)*ps;
+    int c = *s++;
+    if (c >= 0x80) {
+        int cp = -1;
+        if ((c & 0xe0) == 0xc0 && (s[0] & 0xc0) == 0x80) { cp = ((c & 0x1f) << 6) | (s[0] & 0x3f); s++; }
+        else while ((*s & 0xc0) == 0x80) s++;
+        static const char latin[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
+        c = cp >= 0xc0 && cp <= 0xff ? latin[cp - 0xc0] : '?';
+    }
+    *ps = (const char *)s;
+    return c;
+}
+
+float hud_text_w(float size, const char *s)
+{
+    int n = 0;
+    while (*s) { next_glyph(&s); n++; }
+    return (float)n * size * FONT_CW / FONT_CH;
+}
 
 float hud_text(float x, float y, float size, uint32_t c, const char *s)
 {
     float k = size / FONT_CH, x0 = x;
-    for (; *s; s++) {
-        int i = (unsigned char)*s - 32;
+    while (*s) {
+        int ch = next_glyph(&s), i = ch - 32;
         if (i < 0 || i > 94) i = '?' - 32;
         float u = (float)((i % FONT_COLS) * FONT_CW) / FONT_W, v = (float)((i / FONT_COLS) * FONT_CH) / FONT_H;
-        if (*s != ' ') quad(x, y, x + FONT_CW * k, y + FONT_CH * k, u, v, u + (float)FONT_CW / FONT_W, v + (float)FONT_CH / FONT_H, c);
+        /* each cell's top pixel row is left out: letters start one row down, and the tails of the
+         * letters above (_ J g j p q y) reach into it, which showed as thin bars over o, Z and others */
+        if (ch != ' ') quad(x, y + k, x + FONT_CW * k, y + FONT_CH * k, u, v + 1.f / FONT_H, u + (float)FONT_CW / FONT_W, v + (float)FONT_CH / FONT_H, c);
         x += FONT_CW * k;
     }
     return x - x0;

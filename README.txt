@@ -2,6 +2,10 @@ RASTER 0.1 - a video processor for the TrimUI Brick Pro (proof 1)
 
 Put videos in Apps/RASTER/clips, then open Raster from Apps.
 
+Big phone videos (4K, or 60 fps) may play in slow motion: the Brick decodes them
+in software. For full speed, shrink them on a computer first, for example:
+  ffmpeg -i in.mov -vf "scale=-2:720,fps=30" -c:v libx264 -crf 20 -an out.mp4
+
 The picture runs through four processes, left to right:
   TIM  TIME      each part of the picture comes from a different moment (slit-scan)
   BND  BEND      the picture warps itself, by its edges, brightness, color, waves or noise

@@ -60,7 +60,7 @@ int main(int argc, char **argv)
         if (!rec_push(r, px, 500)) printf("dropped %d\n", f);
     }
     int frames = rec_frames(r);
-    int clean = rec_stop(r);
+    int clean = rec_stop(r, NULL);
     printf("recorded 90 frames (%d encoded before stop) in %.2f s, clean %d\n", frames, now_s() - t0, clean);
     ok &= clean && play("/tmp/rt/rs_test.mp4", "rec");
     printf(ok ? "ALL OK\n" : "PROBLEM\n");

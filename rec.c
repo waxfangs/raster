@@ -164,7 +164,7 @@ int rec_push(Rec *r, const uint8_t *rgba, int wait_ms)
 int rec_frames(Rec *r) { return r->frames; }
 int rec_dropped(Rec *r) { return r->dropped; }
 
-int rec_stop(Rec *r)
+int rec_stop(Rec *r, int *frames)
 {
     pthread_mutex_lock(&r->mu);
     r->stop = 1;
@@ -172,6 +172,7 @@ int rec_stop(Rec *r)
     pthread_mutex_unlock(&r->mu);
     pthread_join(r->th, NULL);
     int ok = !r->failed && av_write_trailer(r->oc) >= 0;
+    if (frames) *frames = r->frames;   /* every queued frame has been encoded by now */
     pthread_mutex_destroy(&r->mu);
     pthread_cond_destroy(&r->cv);
     cleanup(r);

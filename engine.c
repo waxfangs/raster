@@ -102,8 +102,10 @@ static const char *FS_HEAD =
     "  return clamp(uv, 0.0, 1.0);\n"
     "}\n"
     "float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n"
+    /* value noise that repeats every 256 cells down, so its clock can wrap without a jump */
     "float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);\n"
-    "  return mix(mix(hash(i), hash(i+vec2(1.0,0.0)), f.x), mix(hash(i+vec2(0.0,1.0)), hash(i+vec2(1.0,1.0)), f.x), f.y); }\n";
+    "  float y0 = mod(i.y, 256.0), y1 = mod(i.y + 1.0, 256.0);\n"
+    "  return mix(mix(hash(vec2(i.x,y0)), hash(vec2(i.x+1.0,y0)), f.x), mix(hash(vec2(i.x,y1)), hash(vec2(i.x+1.0,y1)), f.x), f.y); }\n";
 
 static const char *FS_COPY =
     "uniform sampler2D u_in;\n"
@@ -115,7 +117,7 @@ static const char *FS_PATTERN =
     "  vec2 p = v_uv;\n"
     "  vec3 bars = vec3(step(0.5, fract(p.x*4.0)), step(0.5, fract(p.x*2.0)), step(0.5, fract(p.x*1.0)));\n"
     "  float ring = smoothstep(0.02, 0.0, abs(length((p-0.5)*vec2(1.333,1.0)) - 0.3 - 0.05*sin(u_t)));\n"
-    "  float stripes = step(0.5, fract(p.y*12.0 + u_t*0.4));\n"
+    "  float stripes = step(0.5, fract(p.y*12.0 + u_t*0.381972));\n"
     "  vec3 c = mix(bars*0.8, vec3(stripes)*0.6, step(0.66, p.y));\n"
     "  c = mix(c, vec3(1.0, 0.69, 0.18), ring);\n"
     "  gl_FragColor = vec4(c, 1.0);\n"
@@ -155,7 +157,7 @@ static const char *FS_TIME =
 static const char *FS_BEND =
     "uniform sampler2D u_in;\n"
     "uniform vec2 u_px, u_pos;\n"
-    "uniform float u_str, u_scale, u_src, u_edge, u_tm;\n"
+    "uniform float u_str, u_scale, u_src, u_edge, u_tm, u_tn;\n"
     "void main(){\n"
     "  vec2 uv = v_uv, d;\n"
     "  float ang = u_pos.x * 3.14159;\n"
@@ -174,7 +176,7 @@ static const char *FS_BEND =
     "    d = rot * vec2(sin((uv.y + u_pos.y) * f * 6.2832 + u_tm), sin((uv.x - u_pos.y) * f * 4.4 + u_tm * 1.3));\n"
     "  } else if (u_src < 3.5) {\n"
     "    vec2 q = uv * vec2(1.333, 1.0) * f + u_pos.y * 3.0;\n"
-    "    d = rot * (vec2(vnoise(q + vec2(0.0, u_tm * 0.3)), vnoise(q + vec2(17.3, -u_tm * 0.3))) * 2.0 - 1.0);\n"
+    "    d = rot * (vec2(vnoise(q + vec2(0.0, u_tn)), vnoise(q + vec2(17.3, -u_tn))) * 2.0 - 1.0);\n"
     "  } else {\n"
     "    d = rot * (texture2D(u_in, uv).rg - 0.5) * 2.0;\n"
     "  }\n"
@@ -240,7 +242,16 @@ static Target src, atlas, work[2], fbout[2], lim[2];
 static int W, H, tile_w, tile_h, cols, rows, cap, head = -1, count;
 static int fb_cur, lim_cur;
 static GLuint final_tex;
-static float lfo_ph[PR_COUNT], lfo_noise[PR_COUNT][2], bend_tm, cyc;
+static float lfo_ph[PR_COUNT], lfo_noise[PR_COUNT][2], cyc;
+static double bend_tm;
+
+/* The shaders' clocks repeat, so hours of play never hand the GPU huge numbers (mobile GPUs
+ * lose precision in sin() of large values). Each period is a whole number of turns of every
+ * wave that uses that clock, so the wrap is invisible. */
+#define T_WRAP   31.41592654   /* 10 pi: TIME waves (x0.6, x0.8), the test picture (x1, stripes) */
+#define TM_WRAP  62.83185307   /* 20 pi: BEND waves (x1, x1.3) */
+#define TN_WRAP  256.0         /* BEND noise: its pattern repeats every 256 cells */
+static float wrapt(double t, double period) { return (float)fmod(t, period); }
 static char err[512];
 
 const char *engine_error(void) { return err; }
@@ -374,7 +385,7 @@ void engine_source_rgba(const uint8_t *rgba)
 void engine_source_pattern(float t)
 {
     use(P_PATTERN);
-    glUniform1f(U("u_t"), t);
+    glUniform1f(U("u_t"), wrapt(t, T_WRAP));
     draw_to(&src, 0, 0, W, H, 0);
 }
 
@@ -430,7 +441,7 @@ void engine_step(const Proc pr[PR_COUNT], float t, float dt, int flash_limit, in
         use(P_TIME);
         tex(0, "u_cur", in);
         tex(1, "u_atlas", atlas.tex);
-        glUniform1f(U("u_t"), t);
+        glUniform1f(U("u_t"), wrapt(t, T_WRAP));
         glUniform2f(U("u_grid"), (float)cols, (float)rows);
         glUniform2f(U("u_inset"), .5f / tile_w, .5f / tile_h);
         glUniform2f(U("u_pos"), p->px, p->py);
@@ -452,14 +463,15 @@ void engine_step(const Proc pr[PR_COUNT], float t, float dt, int flash_limit, in
         bend_tm += speed[(int)p->v[2] & 3] * dt;
         use(P_BEND);
         tex(0, "u_in", in);
-        glUniform1f(U("u_t"), t);
+        glUniform1f(U("u_t"), wrapt(t, T_WRAP));
         glUniform2f(U("u_px"), 1.f / W, 1.f / H);
         glUniform2f(U("u_pos"), p->px, p->py);
         glUniform1f(U("u_str"), wx[PR_BEND] * wx[PR_BEND] * p->amt);
         glUniform1f(U("u_scale"), p->y);
         glUniform1f(U("u_src"), p->v[0]);
         glUniform1f(U("u_edge"), p->v[1]);
-        glUniform1f(U("u_tm"), bend_tm);
+        glUniform1f(U("u_tm"), wrapt(bend_tm, TM_WRAP));
+        glUniform1f(U("u_tn"), wrapt(bend_tm * 0.3, TN_WRAP));
         draw_to(&work[wi], 0, 0, W, H, 0);
         in = work[wi].tex; wi ^= 1;
     }

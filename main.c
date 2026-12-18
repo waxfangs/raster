@@ -21,7 +21,7 @@
 #include "rec.h"
 #include "log.h"
 
-#define VERSION "0.1.0"
+#define VERSION "0.1.1"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30
@@ -61,11 +61,13 @@ static char toast[128];
 static double toast_until;
 static int toast_stays;
 
-#define MAX_CLIPS 200
-static char *clip[MAX_CLIPS];
+static char **clip;         /* the clips folder's videos, sorted; grows as needed */
+static int clip_cap;
 static int nclips, cur_clip = -1;
 static Video *vid;
 static double clip_t;
+static double clip_opened_at;   /* a clip that shows no picture for a while can't be played */
+static int clip_has_frame, clip_gave_up;
 static char clip_desc[200];
 
 static Rec *rec;
@@ -155,11 +157,20 @@ static void scan_clips(void)
     DIR *d = opendir(clips_dir);
     if (d) {
         struct dirent *e;
-        while ((e = readdir(d)) && nclips < MAX_CLIPS)
-            if (is_video(e->d_name)) clip[nclips++] = strdup(e->d_name);
+        while ((e = readdir(d))) {
+            if (!is_video(e->d_name)) continue;
+            if (nclips == clip_cap) {
+                int cap = clip_cap ? clip_cap * 2 : 64;
+                char **more = realloc(clip, cap * sizeof(char *));
+                if (!more) break;
+                clip = more; clip_cap = cap;
+            }
+            if (!(clip[nclips] = strdup(e->d_name))) break;
+            nclips++;
+        }
         closedir(d);
     }
-    qsort(clip, nclips, sizeof(char *), cmp_str);
+    if (nclips) qsort(clip, nclips, sizeof(char *), cmp_str);
     cur_clip = -1;
     for (int i = 0; i < nclips; i++) if (!strcmp(clip[i], keep)) cur_clip = i;
 }
@@ -180,6 +191,8 @@ static void open_clip(int i, int dir)
             video_describe(vid, clip_desc, sizeof(clip_desc));
             nlog("clip %s: %s (opened in %.0f ms)", clip[k], clip_desc, (clock_now() - t0) * 1000);
             clip_t = 0;
+            clip_opened_at = clock_now();
+            clip_has_frame = clip_gave_up = 0;
             return;
         }
         nlog("clip %s: can't play: %s", clip[k], why);
@@ -191,22 +204,27 @@ static void open_clip(int i, int dir)
 
 static void rec_toggle(void)
 {
+    static char path[400];
     if (rec) {
-        int frames = rec_frames(rec), dropped = rec_dropped(rec);
-        int ok = rec_stop(rec);
+        int dropped = rec_dropped(rec), frames = 0;
+        int ok = rec_stop(rec, &frames);
         rec = NULL;
         nlog("recorded %s: %d frames, %d dropped, %s", rec_name, frames, dropped, ok ? "ok" : "PROBLEM");
-        say(ok ? "Saved %s, %.1f s" : "%s may be damaged", rec_name, frames / (double)FPS);
+        if (frames == 0) {   /* stopped before a single frame: don't leave an empty clip behind */
+            remove(path);
+            say("Nothing recorded");
+        } else say(ok ? "Saved %s, %.1f s" : "%s may be damaged", rec_name, frames / (double)FPS);
         scan_clips();
         return;
     }
     mkdir(clips_dir, 0755);
-    char path[400];
-    for (int n = 1; n < 1000; n++) {
+    int n;
+    for (n = 1; n < 1000; n++) {
         snprintf(rec_name, sizeof(rec_name), "rs_%03d.mp4", n);
         snprintf(path, sizeof(path), "%s/%s", clips_dir, rec_name);
         if (access(path, F_OK) != 0) break;
     }
+    if (n == 1000) { nlog("can't record: rs_001 to rs_999 all taken"); say("Can't record: clips folder is full (rs_999)"); return; }
     char why[200] = "";
     rec = rec_start(path, PW, PH, FPS, why, sizeof(why));
     if (!rec) { nlog("can't record: %s", why); say("Can't record: %s", why); return; }
@@ -708,7 +726,19 @@ int main(int argc, char **argv)
             if (!frozen) clip_t += sdt;
             if (vid) {
                 const uint8_t *px;
-                if (video_frame(vid, clip_t, rec ? 150 : 0, &px) && px) engine_source_rgba(px);
+                if (video_frame(vid, clip_t, rec && !clip_gave_up ? 150 : 0, &px) && px) {
+                    engine_source_rgba(px);
+                    clip_has_frame = 1;
+                } else if (!clip_has_frame && now - clip_opened_at > 2.0) {
+                    /* opened, but no picture: say so, rather than leave the last clip's frame up */
+                    if (!clip_gave_up) {
+                        clip_gave_up = 1;
+                        const char *nm = cur_clip >= 0 && cur_clip < nclips ? clip[cur_clip] : "this clip";
+                        nlog("clip %s: no picture after 2 s", nm);
+                        say("Can't play %s", nm);
+                    }
+                    engine_source_pattern((float)now);
+                }
             } else engine_source_pattern((float)now);
             engine_step(pr, (float)now, (float)sdt, flash_limit, frozen);
             steps++;
