@@ -45,7 +45,7 @@ void battery_read(int *percent, int *charging)
     *charging = 0;
     if (!searched) find();
     if (!dir[0]) return;
-    char path[300], buf[32];
+    char path[600], buf[32];
     snprintf(path, sizeof(path), "%s/capacity", dir);
     if (read_line(path, buf, sizeof(buf))) {
         int p = 0;
