@@ -14,4 +14,7 @@ int looks_restore(int i, const char *path); /* put an original back (slots 1-25)
 int looks_get(int i, Proc out[PR_COUNT]);   /* 0: empty */
 void looks_load(const char *path);
 int looks_save(int i, const Proc p[PR_COUNT], const char *path);   /* 0: couldn't write the file */
+/* where you left off: the processes, the clip and clip B (names as in the clip list, "" for none) */
+int session_save(const char *path, const Proc p[PR_COUNT], const char *clip, const char *clip_b);
+int session_load(const char *path, Proc p[PR_COUNT], char *clip, int clip_n, char *clip_b, int b_n);   /* 0: nothing kept */
 #endif

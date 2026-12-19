@@ -1,4 +1,4 @@
-RASTER 0.10 - a video processor for the TrimUI Brick Pro (unit 1)
+RASTER 0.11 - a video processor for the TrimUI Brick Pro (unit 1)
 
 INSTALLING: merge the Apps folder onto the SD card. If your computer or iPad asks to
 "Replace" the Apps folder, don't: that would delete your other apps and clips. Open
@@ -34,6 +34,7 @@ The picture runs through these processes, left to right:
   SELECT + A        LOOP: learn your stick moves, then play them back (see below)
   SELECT + B        end a MORPH
   SELECT + Y        SURPRISE: a whole new set-up (hold Y to undo, save it in LOOKS)
+  SELECT + R1       TAP: tap a beat for WOBBLE: TAP and LOOP (see below)
   Hold START        CLIPS: choose another clip
   Hold L2 + R2      quit (hold MENU works too, if your Brick sends MENU)
 
@@ -45,8 +46,14 @@ moment when it starts, while the Brick reads that part of the clip.
 SCREEN BRIGHTNESS: click the left stick in for bright, brightest, and back to normal. It's
 only for the Brick's screen: recordings come out the same.
 
-CLIPS is the first screen, and nothing plays until you choose. Up / down picks, A opens,
-  B goes back, Y makes a clip the second one (B) for KEY. From the visuals, hold START.
+WHERE YOU LEFT OFF: RASTER opens on the clip you had, with every process as you left it
+  (and clip B). Kept in session.cfg, on quitting and every 20 seconds. If that clip is
+  gone, or it was the camera, CLIPS opens, still with your set-up. A fresh start: LOOKS,
+  1 CLEAN SLATE.
+
+CLIPS: up / down picks, A opens, B goes back, Y makes a clip the second one (B) for KEY.
+  X deletes a clip or recording from the card: press X twice on the same one. (Not the
+  one playing, or clip B.) From the visuals, hold START.
 
 CAMERA: live video from a USB camera.
   1. Plug it into the USB-C port. On the camera's own menu choose PC Camera (not saved
@@ -93,10 +100,17 @@ LOOP: press SELECT + A and move the sticks and triggers (up to 20 seconds; LEARN
   slide a MORPH too: start the morph first, then learn the loop with the left stick.
   A loop plays at the same speed in a recording as on the screen.
 
+TAP: SELECT + R1, in time, two or more times: it shows the speed (from your last 4 taps). WOBBLE: TAP waves once a beat and starts on your tap, so tap once more any time
+  to put it back on the beat. A LOOP learned after tapping is cut to whole beats. Until
+  you tap, TAP is 120 a minute.
+
+BATTERY: shown at the top, next to FPS ("+" while charging, red when it's low).
+
 SNAPSHOT: click the right stick, any time, even while recording. 640x480 PNG, none of
   the screen text. If the click does nothing, see raw_r3 in controls.cfg.
 
-WOBBLE (in every process's settings) moves a setting by itself. WOBBLE MOVES picks
+WOBBLE (in every process's settings) moves a setting by itself: SLOW, MEDIUM, FAST, or TAP
+(one wave a beat, to the beat you tap with SELECT + R1). WOBBLE MOVES picks
 which one. WOBBLE FROM picks what drives it: its own CLOCK, the CHAIN (the wobble of
 the process before it pushes this one around) or the PICTURE's changing brightness.
 

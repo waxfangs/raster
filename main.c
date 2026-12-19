@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <errno.h>
 #include <math.h>
 #include <signal.h>
 #include <time.h>
@@ -25,11 +26,12 @@
 #include "rec.h"
 #include "log.h"
 #include "looks.h"
+#include "battery.h"
 #include "snap.h"
 #include "bloop.h"
 #include "cam.h"
 
-#define VERSION "0.10.1"
+#define VERSION "0.11.0"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30
@@ -497,9 +499,39 @@ static void browse_move(int by)
     row_since = clock_now();
 }
 
+/* X in CLIPS: delete a clip or recording from the card (press X twice, on the same one) */
+static int del_ask = -1;
+static double del_asked;
+
+static void browse_delete(void)
+{
+    int i = brow_row, ask = del_ask;
+    del_ask = -1;
+    if (!nclips || i >= nclips) return;
+    if (is_cam(clip[i])) { say("The camera can't be deleted"); return; }
+    if ((vid || cam_a) && i == cur_clip) { say("It's playing: open another clip first"); return; }
+    if (!strcmp(clip[i], b_pick)) { say("It's clip B: press Y on it first"); return; }
+    if (ask != i || clock_now() - del_asked > 4) { del_ask = i; del_asked = clock_now(); say("Press X again to delete %.40s from the card", nm(clip[i])); return; }
+    char path[600], name[256];
+    path_of(clip[i], path, sizeof(path));
+    snprintf(name, sizeof(name), "%s", nm(clip[i]));
+    if (job.busy) { job.quit = 1; job_collect(1); }   /* not while it's being read */
+    Info *gone = info_for(clip[i]);
+    if (gone) gone->name[0] = 0;
+    if (remove(path) != 0) { nlog("delete %s: %s", path, strerror(errno)); say("Couldn't delete it"); return; }
+    nlog("deleted %s", path);
+    if (!strcmp(still_name, clip[i])) still_name[0] = 0;
+    scan_clips();
+    if (brow_row >= nclips) brow_row = nclips ? nclips - 1 : 0;
+    row_since = clock_now();
+    say("Deleted %.50s", name);
+}
+
 static void browse_press(int b)
 {
+    if (b != B_X) del_ask = -1;
     switch (b) {
+    case B_X: browse_delete(); break;
     case B_UP: browse_move(-1); break;
     case B_DOWN: browse_move(1); break;
     case B_LEFT: case B_L1: browse_move(-8); break;
@@ -731,6 +763,7 @@ static void morph_end(void)
 /* SELECT+A: learn (every step, the sticks' settings are noted), SELECT+A: loop them,
  * SELECT+A: stop. Only what moved while learning is played back. The end glides back
  * into the start, so the loop has no jump. Grab a setting it's moving and it's yours again. */
+static float beat;                       /* TAP: seconds a beat; 0: never tapped */
 #define LOOP_MAX (20 * FPS)
 #define LOOP_EASE .4
 enum { KN_X, KN_Y, KN_PX, KN_PY, KN_AMT, KN_N };
@@ -763,6 +796,10 @@ static void loop_play(void)
         if (lo >= 0 && hi - lo > .004f) { loop_mask_m = 1; moved++; }
     }
     if (!moved) { loop_state = LOOP_OFF; say(loop_n < FPS / 2 ? "Too short: nothing to loop" : "Nothing moved: no loop"); return; }
+    if (beat > 0) {                          /* tapped: whole beats, so it stays on the beat */
+        int per = (int)(beat * FPS + .5f), beats = per > 0 ? loop_n / per : 0;
+        if (beats >= 1) loop_n = beats * per;
+    }
     loop_state = LOOP_PLAY;
     loop_pos = 0;
     nlog("loop: %.1f s, %d settings", loop_n / (double)FPS, moved);
@@ -820,6 +857,27 @@ static void loop_tick(double sdt)
         }
     /* the loop's moves aren't changes of yours: not for undo, not for the clean screen's line */
     if (loop_mask_m && morph_on) { memcpy(settled, pr, sizeof(pr)); memcpy(line_was, pr, sizeof(pr)); }
+}
+
+/* ---------- TAP: SELECT + R1, a beat. WOBBLE TAP follows it, and a LOOP learned
+ * afterwards is cut to whole beats so it stays on the beat. ---------- */
+static double tap_last, tap_gap[4];
+static int tap_n;
+
+static void tap(void)
+{
+    double now = clock_now(), g = now - tap_last;
+    tap_last = now;
+    if (g > 3 || g < .15) { tap_n = 0; engine_tap(0); say(beat > 0 ? "TAP: on the beat. Keep tapping for a new speed" : "TAP: tap again, in time"); return; }
+    for (int i = 3; i > 0; i--) tap_gap[i] = tap_gap[i - 1];
+    tap_gap[0] = g;
+    if (tap_n < 4) tap_n++;
+    double sum = 0;
+    for (int i = 0; i < tap_n; i++) sum += tap_gap[i];
+    beat = (float)(sum / tap_n);
+    engine_tap(beat);
+    say("TAP: %.0f a minute (WOBBLE: TAP follows it)", 60 / beat);
+    nlog("tap: %.1f bpm", 60 / beat);
 }
 
 /* ---------- SNAPSHOT: the picture as a PNG ---------- */
@@ -1050,6 +1108,7 @@ static void press(int b)
         case B_B: select_used = 1; morph_end(); return;
         case B_X: select_used = x_used = 1; snap_press(); return;
         case B_Y: select_used = y_used = 1; surprise(); return;
+        case B_R1: select_used = 1; tap(); return;
         }
         if (cam_a || camb) switch (b) {            /* the camera: mirror, flip */
         case B_LEFT: case B_RIGHT: select_used = 1; cam_turn_by(CAM_MIRROR); return;
@@ -1393,6 +1452,19 @@ static void check_picture(double now)
 
 /* ---------- the screen ---------- */
 
+/* the battery, looked at every 30 s: "84%", "84% +" while charging; batt_low under 15% */
+static int batt_low;
+static int batt_text(double now, char *b, int n)
+{
+    static double at = -100;
+    static int pc = -1, ch;
+    if (now - at > 30) { at = now; battery_read(&pc, &ch); }
+    if (pc < 0) return 0;
+    batt_low = pc < 15 && !ch;
+    snprintf(b, n, ch ? "%d%% +" : "%d%%", pc);
+    return 1;
+}
+
 /* shortens text to fit in w (in 768-high units), with .. at the end */
 static void fit(char *b, float size, float w)
 {
@@ -1416,7 +1488,9 @@ static void draw_browse(int sw, int sh, double now)
 #define T(x, y, s, c, str) txt(k, x, y, s, c, str)
     R(0, 0, W, 58, C_PANEL); R(0, 58, W, 1, C_LINE);
     T(24, 13, 30, C_AMBER, "CLIPS");
-    if (nclips) { snprintf(b, sizeof(b), "%d of %d", brow_row + 1, nclips); T(W - 24 - hud_text_w(20 * k, b) / k, 19, 20, C_DIM, b); }
+    float hx = W - 24;
+    if (batt_text(now, b, sizeof(b))) { hx -= hud_text_w(20 * k, b) / k; T(hx, 19, 20, batt_low ? C_RED : C_DIM, b); hx -= 32; }
+    if (nclips) { snprintf(b, sizeof(b), "%d of %d", brow_row + 1, nclips); T(hx - hud_text_w(20 * k, b) / k, 19, 20, C_DIM, b); }
     float lx = 24, lw = W - 24 - 420, sx = W - 24 - 360, sy = 84;
     if (!nclips) {
         T(lx, 100, 26, C_TEXT, "No videos yet");
@@ -1487,7 +1561,7 @@ static void draw_browse(int sw, int sh, double now)
         T(sx, 630, 16, see ? C_AMBER : C_DIM, cam.no_driver ? "driver for it: see raster-log.txt" : cam.bad_format ? "see raster-log.txt" : "Choose PC Camera on your camera");
     }
     R(0, 700, W, 68, C_PANEL); R(0, 700, W, 1, C_LINE);
-    T(24, 722, 20, C_TEXT, !nclips ? "A test picture" : vid || cam_a ? "A open   B back   Y use as clip B" : "A open   Y use as clip B");
+    T(24, 722, 20, C_TEXT, !nclips ? "A test picture" : vid || cam_a ? "A open   B back   Y use as clip B   X delete" : "A open   Y use as clip B   X delete");
     T(W - 24 - hud_text_w(16 * k, "hold L2+R2 to quit") / k, 725, 16, C_DIM, "hold L2+R2 to quit");
     if (toast[0] && now < toast_until) {
         snprintf(b, sizeof(b), "%s", toast); fit(b, 22, W - 64);
@@ -1553,7 +1627,7 @@ static void draw_hud(int sw, int sh, double now, float fps)
             R(x, 11, 26, 26, C_TEAL);
             T(x + 6, 11, 24, 0x0b0b0cff, "A");
             x += 36;
-            float room = W - x - 150 - (rec ? 180 : 0) - (frozen ? 124 : 0) - (morph_on ? 172 : 0) - (loop_state ? 104 : 0);
+            float room = W - x - 230 - (rec ? 180 : 0) - (frozen ? 124 : 0) - (morph_on ? 172 : 0) - (loop_state ? 104 : 0);
             int has_b = vidb || bl || camb;
             if (has_b) room = room / 2 - 40;
             snprintf(b, sizeof(b), "%.100s", nm(clip[cur_clip])); fit(b, 22, room);
@@ -1573,6 +1647,7 @@ static void draw_hud(int sw, int sh, double now, float fps)
         float rx = W - 16;
         snprintf(b, sizeof(b), "%.0f FPS", fps);
         rx -= hud_text_w(22 * k, b) / k; T(rx, 11, 22, C_DIM, b);
+        if (batt_text(now, b, sizeof(b))) { rx -= hud_text_w(22 * k, b) / k + 22; T(rx, 11, 22, batt_low ? C_RED : C_DIM, b); }
         if (flash_limit) { rx -= 30; R(rx, 18, 12, 12, C_TEAL); }
         if (frozen) { rx -= 120; R(rx, 9, 104, 30, C_AMBER); T(rx + 12, 11, 22, 0x0b0b0cff, "FREEZE"); }
         if (loop_state) {                /* LEARN (red, blinking) or LOOP (teal) */
@@ -1865,6 +1940,47 @@ static void note_effects(void)
     if (wrote) nlog_safe();
 }
 
+/* ---------- where you left off: session.cfg, written on quit and every 20 s if it changed ---------- */
+
+#define SESSION_FILE "session.cfg"
+
+/* a name from the clip list, for the file ("rec:", "clip:", "camera") and back */
+static void name_out(const char *n, char *out, int size)
+{
+    if (!n || !n[0]) out[0] = 0;
+    else if (is_cam(n)) snprintf(out, size, "camera");
+    else snprintf(out, size, "%s%s", is_rec(n) ? "rec:" : "clip:", nm(n));
+}
+
+static int name_in(const char *s)            /* its place in the list, or -1 */
+{
+    for (int i = 0; s[0] && i < nclips; i++) {
+        char b[300];
+        name_out(clip[i], b, sizeof(b));
+        if (!strcmp(b, s)) return i;
+    }
+    return -1;
+}
+
+static Proc kept_pr[PR_COUNT];
+static char kept_clip[300], kept_b[300];
+static double kept_at;
+
+static void session_keep(double now, int force)
+{
+    if (!force && now - kept_at < 20) return;
+    kept_at = now;
+    char c[300], bn[300];
+    if ((vid || cam_a) && cur_clip >= 0 && cur_clip < nclips) name_out(clip[cur_clip], c, sizeof(c));
+    else snprintf(c, sizeof(c), "%s", kept_clip);          /* nothing open yet: the one from last time */
+    name_out(b_pick, bn, sizeof(bn));
+    if (!memcmp(kept_pr, pr, sizeof(pr)) && !strcmp(c, kept_clip) && !strcmp(bn, kept_b)) return;
+    if (!session_save(SESSION_FILE, pr, c, bn)) { nlog("session: couldn't write %s", SESSION_FILE); return; }
+    memcpy(kept_pr, pr, sizeof(pr));
+    snprintf(kept_clip, sizeof(kept_clip), "%s", c);
+    snprintf(kept_b, sizeof(kept_b), "%s", bn);
+}
+
 /* ---------- main ---------- */
 
 static void *gl_getproc(const char *n) { return SDL_GL_GetProcAddress(n); }
@@ -1881,6 +1997,9 @@ int main(int argc, char **argv)
     load_config();
     looks_load(LOOKS_FILE);
     for (int i = 0; i < PR_COUNT; i++) proc_default(i, &pr[i]);
+    int resumed = session_load(SESSION_FILE, pr, kept_clip, sizeof(kept_clip), kept_b, sizeof(kept_b));
+    memcpy(kept_pr, pr, sizeof(pr));
+    nlog("session: %s%s%s", resumed ? "back where it was, clip " : "none kept", resumed ? kept_clip : "", resumed && kept_b[0] ? ", clip B too" : "");
     memcpy(settled, pr, sizeof(pr));
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_JOYSTICK) != 0) {
@@ -1953,7 +2072,14 @@ int main(int argc, char **argv)
     if (cam_turned < 0 || cam_turned > 3) cam_turned = 0;
     cam_turn(cam_turned);
     cam_start(PW, PH);                   /* looks for a camera all the time, on a thread of its own */
-    browse_open();                       /* nothing plays until a clip is chosen */
+    /* back where you left off: the same clip and clip B. Otherwise (or the camera last
+     * time: it may not be plugged in) CLIPS, and nothing plays until a clip is chosen. */
+    int kb = name_in(kept_b);
+    if (kb >= 0) snprintf(b_pick, sizeof(b_pick), "%s", clip[kb]);
+    else if (!strcmp(kept_b, "camera")) snprintf(b_pick, sizeof(b_pick), "%s", CAM_CLIP);
+    int kc = name_in(kept_clip);
+    if (kc >= 0 && !is_cam(clip[kc]) && load_clip(kc)) say("Back where you left off. Hold START for CLIPS");
+    else browse_open();
 
     static uint8_t frame_px[PW * PH * 4];
     double last = clock_now(), step_at = last, last_step = last, stat_at = last + 10, stat_from = last;
@@ -2053,6 +2179,7 @@ int main(int argc, char **argv)
         if (dt > .1f) dt = .1f;
         cam_tick(now);
         hands(dt);
+        session_keep(now, 0);
         if (clean_back && !menu_open && !looks_open) hud_on = clean_back = 0;
 
         /* One step of the processes, at most 30 a second. Recording: exactly 1/30 s of clip
@@ -2195,6 +2322,7 @@ int main(int argc, char **argv)
     }
 
     if (rec) rec_toggle();
+    session_keep(clock_now(), 1);
     snap_collect(1);
     job.quit = 1;
     job_collect(1);

@@ -85,33 +85,65 @@ int looks_get(int i, Proc out[PR_COUNT])
 
 static float lim(float v, float a, float b) { return isfinite(v) ? (v < a ? a : v > b ? b : v) : a; }
 
-/* one line for each process: look number, its code, on, x, y, px, py, amount, settings */
+/* one line for each process: look number, its code, on, x, y, px, py, amount, settings.
+ * Reads one line into *n and q (its process in *proc); 0: not such a line. */
+static int parse_line(const char *line, int *n, int *proc, Proc *q)
+{
+    char code[8];
+    int o;
+    memset(q, 0, sizeof(*q));
+    float *v = q->v;
+    if (line[0] == '#' || sscanf(line, "%d %7s %d %f %f %f %f %f %f %f %f %f %f %f %f %f", n, code, &o, &q->x, &q->y, &q->px, &q->py, &q->amt,
+                                 &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) != 16) return 0;
+    for (int p = 0; p < PR_COUNT; p++) {
+        if (strcmp(code, PROC_DEF[p].code)) continue;
+        q->on = o != 0;
+        q->x = lim(q->x, 0, 1); q->y = lim(q->y, 0, 1); q->amt = lim(q->amt, 0, 1); q->px = lim(q->px, -1, 1); q->py = lim(q->py, -1, 1);
+        for (int r = 0; r < MAX_ROWS; r++) {
+            const Row *row = &PROC_DEF[p].row[r];
+            if (r >= PROC_DEF[p].nrows) v[r] = 0;
+            else v[r] = row->type == ROW_LEVEL ? lim(v[r], 0, 1) : floorf(lim(v[r], 0, (float)(row->n - 1)));
+        }
+        *proc = p;
+        return 1;
+    }
+    return 0;
+}
+
+static void put_line(FILE *f, int n, int k, const Proc *q)
+{
+    fprintf(f, "%d %s %d %.4f %.4f %.4f %.4f %.4f", n, PROC_DEF[k].code, q->on, q->x, q->y, q->px, q->py, q->amt);
+    for (int r = 0; r < MAX_ROWS; r++) fprintf(f, " %.4f", q->v[r]);
+    fputc('\n', f);
+}
+
+/* write path.new, then swap: a power cut can't lose the old one */
+static FILE *open_new(const char *path, char *tmp, int tn)
+{
+    snprintf(tmp, tn, "%s.new", path);
+    return fopen(tmp, "w");
+}
+
+static int close_new(FILE *f, const char *tmp, const char *path)
+{
+    int ok = !ferror(f) && fflush(f) == 0 && fsync(fileno(f)) == 0;
+    if (fclose(f) != 0) ok = 0;
+    return ok && rename(tmp, path) == 0;
+}
+
 void looks_load(const char *path)
 {
     FILE *f = fopen(path, "r");
     if (!f) return;
-    char line[300], code[8];
+    char line[300];
     int shift = LOOK_FACTORY, seen = 0;     /* an older file (no header) has MINE 1-12: they now live from slot 26 */
     while (fgets(line, sizeof(line), f)) {
-        int n, o;
+        int n, p;
         Proc q;
-        memset(&q, 0, sizeof(q));
-        float *v = q.v;
         if (!seen) { seen = 1; if (!strncmp(line, "# RASTER looks 2", 16)) { shift = 0; continue; } }
-        if (line[0] == '#' || sscanf(line, "%d %7s %d %f %f %f %f %f %f %f %f %f %f %f %f %f", &n, code, &o, &q.x, &q.y, &q.px, &q.py, &q.amt,
-                                     &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) != 16 || (n += shift) < 1 || n > LOOK_SLOTS) continue;
-        for (int p = 0; p < PR_COUNT; p++) {
-            if (strcmp(code, PROC_DEF[p].code)) continue;
-            if (!saved[n - 1]) { for (int k = 0; k < PR_COUNT; k++) { proc_default(k, &mine[n - 1][k]); mine[n - 1][k].on = 0; } saved[n - 1] = 1; }
-            q.on = o != 0;
-            q.x = lim(q.x, 0, 1); q.y = lim(q.y, 0, 1); q.amt = lim(q.amt, 0, 1); q.px = lim(q.px, -1, 1); q.py = lim(q.py, -1, 1);
-            for (int r = 0; r < MAX_ROWS; r++) {
-                const Row *row = &PROC_DEF[p].row[r];
-                if (r >= PROC_DEF[p].nrows) v[r] = 0;
-                else v[r] = row->type == ROW_LEVEL ? lim(v[r], 0, 1) : floorf(lim(v[r], 0, (float)(row->n - 1)));
-            }
-            mine[n - 1][p] = q;
-        }
+        if (!parse_line(line, &n, &p, &q) || (n += shift) < 1 || n > LOOK_SLOTS) continue;
+        if (!saved[n - 1]) { for (int k = 0; k < PR_COUNT; k++) { proc_default(k, &mine[n - 1][k]); mine[n - 1][k].on = 0; } saved[n - 1] = 1; }
+        mine[n - 1][p] = q;
     }
     fclose(f);
 }
@@ -119,20 +151,12 @@ void looks_load(const char *path)
 static int write_all(const char *path)
 {
     char tmp[300];
-    snprintf(tmp, sizeof(tmp), "%s.new", path);      /* write a new file, then swap: a power cut can't lose the old one */
-    FILE *f = fopen(tmp, "w");
+    FILE *f = open_new(path, tmp, sizeof(tmp));
     if (!f) return 0;
     fprintf(f, "# RASTER looks 2\n");
     for (int n = 0; n < LOOK_SLOTS; n++)
-        for (int k = 0; saved[n] && k < PR_COUNT; k++) {
-            const Proc *q = &mine[n][k];
-            fprintf(f, "%d %s %d %.4f %.4f %.4f %.4f %.4f", n + 1, PROC_DEF[k].code, q->on, q->x, q->y, q->px, q->py, q->amt);
-            for (int r = 0; r < MAX_ROWS; r++) fprintf(f, " %.4f", q->v[r]);
-            fputc('\n', f);
-        }
-    int ok = !ferror(f) && fflush(f) == 0 && fsync(fileno(f)) == 0;
-    if (fclose(f) != 0) ok = 0;
-    return ok && rename(tmp, path) == 0;
+        for (int k = 0; saved[n] && k < PR_COUNT; k++) put_line(f, n + 1, k, &mine[n][k]);
+    return close_new(f, tmp, path);
 }
 
 int looks_save(int i, const Proc p[PR_COUNT], const char *path)
@@ -148,4 +172,41 @@ int looks_restore(int i, const char *path)
     if (i < 0 || i >= LOOK_FACTORY) return 0;
     saved[i] = 0;
     return write_all(path);
+}
+
+/* ---------- where you left off: the clip, clip B and every process, kept in session.cfg ---------- */
+
+int session_save(const char *path, const Proc p[PR_COUNT], const char *clip, const char *clip_b)
+{
+    char tmp[300];
+    FILE *f = open_new(path, tmp, sizeof(tmp));
+    if (!f) return 0;
+    fprintf(f, "# RASTER session 1\n");
+    fprintf(f, "clip %s\n", clip ? clip : "");
+    fprintf(f, "b %s\n", clip_b ? clip_b : "");
+    for (int k = 0; k < PR_COUNT; k++) put_line(f, 1, k, &p[k]);
+    return close_new(f, tmp, path);
+}
+
+int session_load(const char *path, Proc p[PR_COUNT], char *clip, int clip_n, char *clip_b, int b_n)
+{
+    clip[0] = clip_b[0] = 0;
+    FILE *f = fopen(path, "r");
+    if (!f) return 0;
+    char line[600];
+    int got = 0;
+    if (!fgets(line, sizeof(line), f) || strncmp(line, "# RASTER session 1", 18)) { fclose(f); return 0; }
+    Proc in[PR_COUNT];
+    for (int k = 0; k < PR_COUNT; k++) { proc_default(k, &in[k]); in[k].on = 0; }
+    while (fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        int n, k;
+        Proc q;
+        if (!strncmp(line, "clip ", 5)) snprintf(clip, clip_n, "%s", line + 5);
+        else if (!strncmp(line, "b ", 2)) snprintf(clip_b, b_n, "%s", line + 2);
+        else if (parse_line(line, &n, &k, &q)) { in[k] = q; got = 1; }
+    }
+    fclose(f);
+    if (got) memcpy(p, in, sizeof(in));
+    return got;
 }

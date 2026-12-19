@@ -78,6 +78,8 @@ void engine_source_b_rgba(const uint8_t *rgba);   /* a new frame of clip B (for 
 int engine_source_b_half(const uint8_t *rgba);    /* ... or at half size (B LOOP); 0 if the chip can't */
 void engine_source_b_none(void);                  /* no clip B: KEY uses an echo instead */
 void engine_step(const Proc pr[PR_COUNT], float t, float dt, int flash_limit, int freeze_history);
+void engine_tap(float beat_seconds);              /* WOBBLE TAP's beat (0: keep the speed, just start on this beat) */
+float engine_tap_seconds(void);
 const Proc *engine_now(int p);                    /* a process as it was last used, with its wobble */
 float clip_speed(const Proc *p);                  /* CLIP: 0.125 .. 2 */
 GLuint engine_output(void);

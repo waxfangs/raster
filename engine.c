@@ -7,7 +7,7 @@
 /* ---------- the processes and their settings ---------- */
 
 #define WOBBLE_ROWS \
-    { "WOBBLE", ROW_CHOICE, 4, { "OFF", "SLOW", "MEDIUM", "FAST" } }, \
+    { "WOBBLE", ROW_CHOICE, 5, { "OFF", "SLOW", "MEDIUM", "FAST", "TAP" } }, \
     { "WOBBLE SHAPE", ROW_CHOICE, 4, { "SINE", "SQUARE", "SAW", "NOISE" } }, \
     { "WOBBLE MOVES", ROW_CHOICE, 4, { "MAIN", "SECOND", "BOTH", "AMOUNT" } }, \
     { "WOBBLE FROM", ROW_CHOICE, 3, { "CLOCK", "CHAIN", "PICTURE" } }
@@ -632,6 +632,8 @@ static int W, H, tile_w, tile_h, cols, rows, cap, head = -1, count;
 static int small_cur;
 static int fb_cur, lim_cur, g_cur, b_loaded, b_have, g_last_mode = -1, frame_no;
 static GLuint final_tex;
+static int tap_sync;
+static float tap_hz = .5f;            /* WOBBLE TAP: one wave a beat (120 a minute until you tap) */
 static float lfo_ph[PR_COUNT], lfo_noise[PR_COUNT][2], bend_tm, cyc, pat_tm, geo_spin, mir_spin, glt_tm;
 static char err[512];
 
@@ -849,12 +851,14 @@ void engine_clear_feedback(void)
 static float wobble(int p, const Proc *pr, float dt, float before)
 {
     const ProcDef *d = &PROC_DEF[p];
-    int rate = (int)pr->v[ROW_WOBBLE(d)] & 3, shape = (int)pr->v[ROW_WSHAPE(d)], from = (int)pr->v[ROW_WFROM(d)];
+    int rate = (int)pr->v[ROW_WOBBLE(d)], shape = (int)pr->v[ROW_WSHAPE(d)], from = (int)pr->v[ROW_WFROM(d)];
     if (!rate) return 0;
-    static const float hz[4] = { 0, .05f, .2f, .7f }, gain[4] = { 0, 5, 10, 20 };
+    static const float hz[5] = { 0, .05f, .2f, .7f, 0 }, gain[5] = { 0, 5, 10, 20, 10 };
+    if (rate < 0 || rate > 4) rate = 0;
+    if (!rate) return 0;
     if (from == 2) return clampf(kick * gain[rate], -1, 1);
     float old = lfo_ph[p];
-    lfo_ph[p] = fmodf(lfo_ph[p] + hz[rate] * dt, 1.f);
+    lfo_ph[p] = fmodf(lfo_ph[p] + (rate == 4 ? tap_hz : hz[rate]) * dt, 1.f);
     if (lfo_ph[p] < old) { lfo_noise[p][0] = lfo_noise[p][1]; lfo_noise[p][1] = (float)((p * 7919 + (int)(old * 1e5f)) % 1000) / 500.f - 1.f; }
     float ph = lfo_ph[p];
     if (from == 1 && shape != 3) { ph += before * .5f; ph -= floorf(ph); }
@@ -867,12 +871,22 @@ static float wobble(int p, const Proc *pr, float dt, float before)
     }
 }
 
+/* SELECT + R1: a beat. TAP wobbles take its speed and start their wave on it. */
+void engine_tap(float beat_seconds)
+{
+    if (beat_seconds > .1f && beat_seconds < 10.f) tap_hz = 1.f / beat_seconds;
+    tap_sync = 1;                                        /* only TAP wobbles start again: the others mustn't jump */
+}
+float engine_tap_seconds(void) { return 1.f / tap_hz; }
+
 static void move_settings(const Proc in[PR_COUNT], Proc out[PR_COUNT], float dt)
 {
     luma_fast += (src_luma - luma_fast) * clampf(dt * 12.f, 0, 1);
     luma_slow += (src_luma - luma_slow) * clampf(dt * .8f, 0, 1);
     kick = luma_fast - luma_slow;
     float before = 0;
+    for (int p = 0; tap_sync && p < PR_COUNT; p++) if ((int)in[p].v[ROW_WOBBLE(&PROC_DEF[p])] == 4) lfo_ph[p] = 0;
+    tap_sync = 0;
     for (int p = 0; p < PR_COUNT; p++) {
         Proc *o = &out[p];
         *o = in[p];
