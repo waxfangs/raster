@@ -1968,7 +1968,7 @@ static double kept_at;
 
 static void session_keep(double now, int force)
 {
-    if (!force && now - kept_at < 20) return;
+    if (!force && (now - kept_at < 20 || rec)) return;      /* not while recording: the card is busy enough */
     kept_at = now;
     char c[300], bn[300];
     if ((vid || cam_a) && cur_clip >= 0 && cur_clip < nclips) name_out(clip[cur_clip], c, sizeof(c));
