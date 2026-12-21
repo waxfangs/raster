@@ -58,6 +58,7 @@ const char *proc_yname(int p, const Proc *pr);
 void proc_xtext(int p, const Proc *pr, char *buf, int n);
 void proc_ytext(int p, const Proc *pr, char *buf, int n);
 void proc_rowtext(int p, const Proc *pr, int row, char *buf, int n);
+int proc_row_used(int p, const Proc *pr, int row);   /* 0: this row does nothing in the current mode */
 
 /* rows every process shares, at the end of its list */
 #define ROW_WOBBLE(pd) ((pd)->nrows - 4)

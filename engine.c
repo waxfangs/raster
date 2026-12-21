@@ -137,7 +137,11 @@ void proc_xtext(int p, const Proc *pr, char *b, int n)
     switch (p) {
     case PR_CLIP:  snprintf(b, n, "%.2fx", clip_speed(pr)); break;
     case PR_FEED:  snprintf(b, n, "%+.2f deg", feed_rot(pr->x) * 57.2958f); break;
-    case PR_GEO:   snprintf(b, n, "%+.0f deg", geo_rot(pr->x) * 57.2958f); break;
+    case PR_GEO:   snprintf(b, n, "%+.0f deg", geo_rot(pr->x) * pr->amt * 57.2958f); break;
+    case PR_KEY:
+        if ((int)pr->v[KEY_ROW_BY] == 2) snprintf(b, n, "%.0f deg", pr->x * 360);   /* B COLOR: LEVEL picks a hue */
+        else snprintf(b, n, "%.0f%%", pr->x * 100);
+        break;
     case PR_MIR:   snprintf(b, n, "%.0f deg", pr->x * 180); break;
     case PR_COLOR: snprintf(b, n, "%.0f deg", pr->x * 360); break;
     case PR_GLT:
@@ -153,7 +157,7 @@ void proc_ytext(int p, const Proc *pr, char *b, int n)
     switch (p) {
     case PR_TIME:  snprintf(b, n, "%d", time_bands(pr)); break;
     case PR_FEED:  snprintf(b, n, "%.3fx", feed_zoom(pr->y)); break;
-    case PR_GEO:   snprintf(b, n, "%.2fx", geo_zoom(pr->y)); break;
+    case PR_GEO:   snprintf(b, n, "%.2fx", powf(geo_zoom(pr->y), pr->amt)); break;
     case PR_MIR:   snprintf(b, n, "%.2fx", mir_zoom(pr->y)); break;
     case PR_SCAN:  snprintf(b, n, "%d", scan_lines(pr->y)); break;
     case PR_GLT:
@@ -170,6 +174,26 @@ void proc_rowtext(int p, const Proc *pr, int r, char *b, int n)
     const Row *row = &PROC_DEF[p].row[r];
     if (row->type == ROW_LEVEL) snprintf(b, n, "%.0f%%", pr->v[r] * 100);
     else snprintf(b, n, "%s", row->choice[(int)pr->v[r] % row->n]);
+}
+
+/* does this settings row change anything right now? (rows that don't are shown dim) */
+int proc_row_used(int p, const Proc *pr, int r)
+{
+    const ProcDef *d = &PROC_DEF[p];
+    int w = (int)pr->v[ROW_WOBBLE(d)], m = (int)pr->v[0];
+    if (r == ROW_WSHAPE(d)) return w && (int)pr->v[ROW_WFROM(d)] != 2;   /* PICTURE has no shape */
+    if (r == ROW_WMOVES(d) || r == ROW_WFROM(d)) return w != 0;
+    switch (p) {
+    case PR_PAT:  return r != 2 || (int)pr->v[1] == 0;                    /* BLEND: only MIX IN */
+    case PR_MIR:  return r != 1 || m == 5;                                /* SLICES: only KALEIDOSCOPE */
+    case PR_KEY:  return r != KEY_ROW_HOLD || (int)pr->v[KEY_ROW_FROM] != KEY_FROM_PATTERN;
+    case PR_GLT:  if (r == 1) return m < 2;                               /* DIRECTION: sort, block */
+                  if (r == 2) return m < 3;                               /* SIZE: not dither */
+                  if (r == 3) return m == 3;                              /* DITHER COLOR */
+                  return 1;
+    case PR_FEED: return r != 1 || m == 1 || m == 2;                      /* KEY LEVEL: the KEY mixes */
+    }
+    return 1;
 }
 
 /* ---------- shaders ---------- */

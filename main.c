@@ -31,7 +31,7 @@
 #include "bloop.h"
 #include "cam.h"
 
-#define VERSION "0.11.0"
+#define VERSION "0.11.1"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30
@@ -1767,10 +1767,11 @@ static void draw_hud(int sw, int sh, double now, float fps)
                 int s = r == menu_row;
                 if (s) R(mx + 8, ry - 4, mw - 16, 44, 0xffb02e24u);
                 if (r == ROW_WOBBLE(d)) R(mx + 20, ry - 6, mw - 40, 1, C_LINE);
-                T(mx + 20, ry, 20, s ? C_AMBER : C_TEXT, d->row[r].label);
+                int used = proc_row_used(sel, p, r);         /* rows that do nothing in this mode are dim */
+                T(mx + 20, ry, 20, !used ? C_DIM : s ? C_AMBER : C_TEXT, d->row[r].label);
                 proc_rowtext(sel, p, r, b, sizeof(b));
                 float vw = hud_text_w(20 * k, b) / k;
-                T(mx + mw - 20 - vw, ry, 20, s ? C_AMBER : 0xb9b7aeff, b);
+                T(mx + mw - 20 - vw, ry, 20, !used ? C_DIM : s ? C_AMBER : 0xb9b7aeff, b);
                 if (d->row[r].type == ROW_LEVEL) { R(mx + 20, ry + 30, mw - 40, 5, 0x26262aff); R(mx + 20, ry + 30, (mw - 40) * p->v[r], 5, s ? C_AMBER : C_DIM); }
                 else {
                     float seg = (mw - 40) / d->row[r].n;
