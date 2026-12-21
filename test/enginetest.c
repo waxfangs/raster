@@ -69,6 +69,8 @@ static void l_glt_sort(Proc *p) { SOLO(PR_GLT); p[PR_GLT].v[0] = 0; p[PR_GLT].x 
 static void l_glt_block(Proc *p) { SOLO(PR_GLT); p[PR_GLT].v[0] = 1; p[PR_GLT].x = .7f; p[PR_GLT].y = .3f; }
 static void l_glt_mosh(Proc *p) { SOLO(PR_GLT); p[PR_GLT].v[0] = 2; p[PR_GLT].x = .9f; p[PR_GLT].y = .6f; }
 static void l_glt_dither(Proc *p) { SOLO(PR_GLT); p[PR_GLT].v[0] = 3; p[PR_GLT].x = .1f; p[PR_GLT].y = .3f; p[PR_GLT].v[3] = 2; }
+static void l_glt_tape(Proc *p) { SOLO(PR_GLT); p[PR_GLT].v[0] = 4; p[PR_GLT].x = .6f; p[PR_GLT].y = .6f; }
+static void l_glt_tape_half(Proc *p) { l_glt_tape(p); p[PR_GLT].amt = .5f; p[PR_GLT].v[2] = 2; }
 static void l_glt_half(Proc *p) { l_glt_block(p); p[PR_GLT].amt = .5f; }
 static void l_scan_h(Proc *p) { SOLO(PR_SCAN); p[PR_SCAN].x = .5f; p[PR_SCAN].y = .35f; }
 static void l_scan_grid(Proc *p) { SOLO(PR_SCAN); p[PR_SCAN].v[0] = 2; p[PR_SCAN].v[1] = 2; p[PR_SCAN].x = .3f; p[PR_SCAN].y = .2f; }
@@ -85,7 +87,7 @@ static const Look LOOKS[] = {
     { "pat_mix", l_pat_mix }, { "pat_bend", l_pat_bend }, { "geo_tile", l_geo_tile }, { "geo_pix", l_geo_pix },
     { "mir_half", l_mir_half }, { "mir_kal", l_mir_kal }, { "key_echo", l_key_echo }, { "key_pat", l_key_pat },
     { "glt_sort", l_glt_sort }, { "glt_block", l_glt_block }, { "glt_mosh", l_glt_mosh }, { "glt_dither", l_glt_dither },
-    { "glt_half", l_glt_half }, { "scan_h", l_scan_h }, { "scan_grid", l_scan_grid }, { "scan_rings", l_scan_rings },
+    { "glt_half", l_glt_half }, { "glt_tape", l_glt_tape }, { "glt_tape_half", l_glt_tape_half }, { "scan_h", l_scan_h }, { "scan_grid", l_scan_grid }, { "scan_rings", l_scan_rings },
     { "combo3", l_combo3 }, { "combo4", l_combo4 },
 };
 

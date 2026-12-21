@@ -17,7 +17,7 @@ The picture runs through these processes, left to right:
   BND  BEND      the picture warps itself, by its edges, brightness, color, waves or noise
   KEY  KEY       clip B (chosen in CLIPS, or the next one), an echo, or the pattern, keyed in;
                  blend modes; HOLD B freezes B's frame. B FROM: B LOOP / B BOUNCE (see below)
-  GLT  GLITCH    pixel sort, block shift, mosh smear, dither
+  GLT  GLITCH    pixel sort, block shift, mosh smear, dither, tape
   FBK  FEEDBACK  the last frame, turned and zoomed, keyed or mixed back in
   SCN  SCAN      Rutt-Etra scan lines pushed by brightness: across, down, grid or rings
   COL  COLOR     hue, palette, posterize, solarize, RGB split

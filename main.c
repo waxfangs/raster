@@ -31,7 +31,7 @@
 #include "bloop.h"
 #include "cam.h"
 
-#define VERSION "0.11.1"
+#define VERSION "0.11.2"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30

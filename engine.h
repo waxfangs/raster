@@ -10,7 +10,7 @@
  *   MIRROR   mirror halves, quarters, or a kaleidoscope
  *   BEND     the picture warps itself (by its own edges, brightness or color) or by waves/noise
  *   KEY      clip B (or an echo, or the pattern) keyed in, with blend modes and a frame hold
- *   GLITCH   pixel sort, block shift, mosh smear, dither
+ *   GLITCH   pixel sort, block shift, mosh smear, dither, tape
  *   FEED     the last output, moved and turned, is mixed or keyed back in
  *   SCAN     Rutt-Etra scan lines, pushed by brightness
  *   COLOR    hue, palette, posterize, solarize, channel split

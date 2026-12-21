@@ -50,7 +50,7 @@ const ProcDef PROC_DEF[PR_COUNT] = {
         { "HOLD B", ROW_CHOICE, 2, { "OFF", "ON" } },
         WOBBLE_ROWS } },
     { "GLT", "GLITCH", "AMOUNT", "RATE", "-", 8, {
-        { "MODE", ROW_CHOICE, 4, { "PIXEL SORT", "BLOCK SHIFT", "MOSH SMEAR", "DITHER" } },
+        { "MODE", ROW_CHOICE, 5, { "PIXEL SORT", "BLOCK SHIFT", "MOSH SMEAR", "DITHER", "TAPE" } },
         { "DIRECTION", ROW_CHOICE, 4, { "RIGHT", "LEFT", "DOWN", "UP" } },
         { "SIZE", ROW_CHOICE, 3, { "FINE", "MEDIUM", "CHUNKY" } },
         { "DITHER COLOR", ROW_CHOICE, 3, { "RGB", "MONO", "DUOTONE" } },
@@ -117,8 +117,8 @@ float clip_speed(const Proc *p)
 const char *proc_xname(int p, const Proc *pr)
 {
     if (p == PR_GLT) {
-        static const char *n[4] = { "THRESHOLD", "AMOUNT", "SMEAR", "LEVELS" };
-        return n[(int)pr->v[0] & 3];
+        static const char *n[5] = { "THRESHOLD", "AMOUNT", "SMEAR", "LEVELS", "AMOUNT" };
+        return n[(int)pr->v[0] % 5];
     }
     return PROC_DEF[p].xname;
 }
@@ -126,8 +126,8 @@ const char *proc_xname(int p, const Proc *pr)
 const char *proc_yname(int p, const Proc *pr)
 {
     if (p == PR_GLT) {
-        static const char *n[4] = { "LENGTH", "RATE", "MOTION", "PIXEL" };
-        return n[(int)pr->v[0] & 3];
+        static const char *n[5] = { "LENGTH", "RATE", "MOTION", "PIXEL", "TRACKING" };
+        return n[(int)pr->v[0] % 5];
     }
     return PROC_DEF[p].yname;
 }
@@ -188,7 +188,7 @@ int proc_row_used(int p, const Proc *pr, int r)
     case PR_MIR:  return r != 1 || m == 5;                                /* SLICES: only KALEIDOSCOPE */
     case PR_KEY:  return r != KEY_ROW_HOLD || (int)pr->v[KEY_ROW_FROM] != KEY_FROM_PATTERN;
     case PR_GLT:  if (r == 1) return m < 2;                               /* DIRECTION: sort, block */
-                  if (r == 2) return m < 3;                               /* SIZE: not dither */
+                  if (r == 2) return m < 3 || m == 4;                     /* SIZE: not dither */
                   if (r == 3) return m == 3;                              /* DITHER COLOR */
                   return 1;
     case PR_FEED: return r != 1 || m == 1 || m == 2;                      /* KEY LEVEL: the KEY mixes */
@@ -581,6 +581,38 @@ static const char *FS_DITHER =
     "  gl_FragColor = vec4(clamp(o, 0.0, 1.0), 1.0);\n"
     "}\n";
 
+/* GLITCH, tape: worn VHS. Each line wobbles sideways, a couple of tracking bands roll down
+ * and tear the picture (with a little snow), the bottom edge flutters, and the color
+ * smears to the right of where it belongs while the brightness stays sharp. */
+static const char *FS_TAPE =
+    "uniform sampler2D u_in;\n"
+    "uniform vec2 u_res;\n"
+    "uniform float u_x, u_y, u_tm, u_lh;\n"
+    "void main(){\n"
+    "  float line = floor(v_uv.y * u_res.y / u_lh);\n"
+    "  float fr = floor(u_tm * 20.0);\n"
+    "  float jit = hash(vec2(line, fr)) - 0.5;\n"
+    "  float sh = (jit * 0.010 + sin(v_uv.y * 23.0 + u_tm * 2.1) * 0.004) * u_x;\n"
+    "  float w1 = 0.03 + 0.07 * u_y;\n"
+    "  float b1 = smoothstep(w1, 0.0, abs(v_uv.y - fract(u_tm * 0.07)));\n"
+    "  float b2 = smoothstep(w1, 0.0, abs(v_uv.y - fract(u_tm * 0.043 + 0.5))) * step(0.35, u_y);\n"
+    "  float band = max(b1, b2);\n"
+    "  sh += band * (0.015 + 0.07 * u_x) * (jit * 2.0 + 0.5);\n"
+    "  float edge = smoothstep(0.05, 0.0, v_uv.y);\n"
+    "  sh += edge * jit * 0.06 * u_x;\n"
+    "  float snow = hash(vec2(floor(v_uv.x * u_res.x * 0.5), line + fr * 3.0));\n"
+    "  float spk = (band + edge) * step(0.93 - 0.1 * u_y, snow) * 0.6 * u_x;\n"
+    "  vec2 uv = vec2(clamp(v_uv.x - sh, 0.0, 1.0), v_uv.y);\n"
+    "  float b = 0.004 + 0.014 * u_x;\n"
+    "  vec3 c0 = texture2D(u_in, uv).rgb;\n"
+    "  vec3 c1 = texture2D(u_in, vec2(max(uv.x - b, 0.0), uv.y)).rgb;\n"
+    "  vec3 c2 = texture2D(u_in, vec2(max(uv.x - 2.0 * b, 0.0), uv.y)).rgb;\n"
+    "  float l = luma(c0);\n"
+    "  vec3 ch = ((c0 - l) + (c1 - luma(c1)) + (c2 - luma(c2))) / 3.0;\n"
+    "  vec3 o = vec3(l) + ch * (1.1 - 0.3 * u_x) + (hash(vec2(v_uv.x * u_res.x, line + fr)) - 0.5) * 0.05 * u_x + spk;\n"
+    "  gl_FragColor = vec4(clamp(o, 0.0, 1.0), 1.0);\n"
+    "}\n";
+
 /* SCAN (after the Rutt-Etra scan processor): the picture redrawn as lines, each line
  * pushed up by the brightness under it. Each pixel looks at the few lines that could
  * reach it, so no lines need drawing. */
@@ -643,7 +675,7 @@ static const char *FS_SCAN =
 typedef struct { GLuint tex, fbo; int w, h; } Target;
 
 enum { P_COPY, P_PATTERN, P_TIME, P_BEND, P_FEED, P_COLOR, P_LIMIT,
-       P_MIX, P_TILE, P_PAT, P_PATUSE, P_GEO, P_MIR, P_KEY, P_SORT, P_BLOCK, P_MOTION, P_MOSH, P_DITHER, P_SCAN, P_LIFT, P_N };
+       P_MIX, P_TILE, P_PAT, P_PATUSE, P_GEO, P_MIR, P_KEY, P_SORT, P_BLOCK, P_MOTION, P_MOSH, P_DITHER, P_SCAN, P_LIFT, P_TAPE, P_N };
 static GLuint prog[P_N];
 static GLuint quad;
 static Target src, atlas, work[2], fbout[2], lim[2];
@@ -760,10 +792,10 @@ int engine_init(int w, int h, int max_history)
     W = w; H = h;
     const char *fs[P_N] = { FS_COPY, FS_PATTERN, FS_TIME, FS_BEND, FS_FEED, FS_COLOR, FS_LIMIT,
                             FS_MIX, FS_TILE, FS_PAT, FS_PATUSE, FS_GEO, FS_MIR, FS_KEY, FS_SORT, FS_BLOCK,
-                            FS_MOTION, FS_MOSH, FS_DITHER, FS_SCAN, FS_LIFT };
+                            FS_MOTION, FS_MOSH, FS_DITHER, FS_SCAN, FS_LIFT, FS_TAPE };
     static const char *names[P_N] = { "copy", "pattern", "time", "bend", "feed", "color", "limit",
                                       "mix", "tile", "pat", "patuse", "geo", "mir", "key", "sort", "block",
-                                      "motion", "mosh", "dither", "scan", "lift" };
+                                      "motion", "mosh", "dither", "scan", "lift", "tape" };
     for (int i = 0; i < P_N; i++)
         if (!(prog[i] = program(fs[i]))) {
             char e2[512];
@@ -1089,7 +1121,7 @@ void engine_step(const Proc set[PR_COUNT], float t, float dt, int flash_limit, i
 
     if (pr[PR_GLT].on) {
         const Proc *p = &pr[PR_GLT];
-        int mode = (int)p->v[0] & 3, dir = (int)p->v[1] & 3, size = (int)p->v[2] % 3;
+        int mode = (int)p->v[0] % 5, dir = (int)p->v[1] & 3, size = (int)p->v[2] % 3;
         float ax = dir < 2 ? 1.f : 0.f, ay = 1.f - ax, sign = (dir & 1) ? -1.f : 1.f;
         GLuint gout = in;
         if (mode != g_last_mode) { copy_to(&gbuf[g_cur], in); copy_to(&small[0], in); copy_to(&small[1], in); }   /* start fresh */
@@ -1159,6 +1191,18 @@ void engine_step(const Proc set[PR_COUNT], float t, float dt, int flash_limit, i
             g_cur ^= 1;
             draw_full(&gbuf[g_cur]);
             gout = gbuf[g_cur].tex;
+        } else if (mode == 4) {
+            static const float lh[3] = { 2, 4, 8 };
+            glt_tm += dt;
+            use(P_TAPE);
+            tex(0, "u_in", in);
+            glUniform2f(U("u_res"), (float)W, (float)H);
+            glUniform1f(U("u_x"), wx[PR_GLT]);
+            glUniform1f(U("u_y"), p->y);
+            glUniform1f(U("u_tm"), fmodf(glt_tm, 600.f));
+            glUniform1f(U("u_lh"), lh[size]);
+            draw_full(&work[wi]);
+            gout = work[wi].tex;
         } else {
             use(P_DITHER);
             tex(0, "u_in", in);
