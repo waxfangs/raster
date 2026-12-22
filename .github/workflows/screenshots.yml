@@ -1,0 +1,43 @@
+name: Screenshot test
+
+# Runs the real app without a screen, presses the buttons in test/shots.txt, and keeps a
+# picture of every step. On its own, so a problem here never holds up the Brick Pro build.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libsdl2-dev libegl1 libgles2 libegl-mesa0 libgl1-mesa-dri nasm python3-pil >/dev/null
+      - uses: actions/cache@v4
+        id: ffcache
+        with:
+          path: /tmp/ff/out
+          key: ffmpeg-6.1.2-x86-${{ hashFiles('third/ffmpeg-config.sh') }}
+      - name: Build FFmpeg for this computer
+        if: steps.ffcache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/ff && git clone -q --depth 1 -b n6.1.2 https://github.com/FFmpeg/FFmpeg /tmp/ff/src
+          . ./third/ffmpeg-config.sh
+          cd /tmp/ff/src && ./configure $FF_CONFIG --prefix=/tmp/ff/out >/dev/null && make -j"$(nproc)" >/dev/null 2>&1 && make install >/dev/null
+      - name: Press the buttons, take the pictures
+        run: make shots FF=/tmp/ff/out
+      - name: Show the report on this page
+        if: always()
+        run: |
+          [ -f shots/report.txt ] && { echo '```'; cat shots/report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: raster-screenshots
+          path: shots

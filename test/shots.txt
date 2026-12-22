@@ -1,0 +1,172 @@
+# The screenshot test's button presses, in order. Lines starting with # are notes.
+#
+#   press A             tap a button (up down left right a b x y l1 r1 l2 r2 start select menu)
+#   press RIGHT 3       tap it three times
+#   hold X 0.8          keep it down for 0.8 seconds
+#   down SELECT / up SELECT    keep it down until "up" (for SELECT + a button)
+#   all-boxes A         tap the button on every box, going round once
+#   wait 2              seconds
+#   quit                stop the app
+#   lights WVE FBK      which boxes should be lit from here on (checked in every picture)
+#   lights ?            don't check
+#   shot name | what the picture should show
+#   shot-nostrip name | the same, for screens without the row of boxes
+
+# ---- CLIPS, the first screen
+wait 2
+shot-nostrip clips | CLIPS, the first screen
+press DOWN
+wait 2
+shot-nostrip clips-second | CLIPS, a long file name
+press UP
+wait 1
+press A
+wait 3.5
+lights FBK
+shot start | A clip is open (FEEDBACK is on at the start)
+press A
+lights
+wait 1.5
+
+# ---- all 16 boxes, left to right; the new ones are switched on, looked at, and switched off
+press RIGHT 3
+wait 1
+shot box-01-clip | Box 1: CLIP
+press RIGHT
+shot box-02-time | Box 2: TIME
+press RIGHT
+shot box-03-weave | Box 3: WEAVE, off
+press A
+lights WVE
+wait 3
+shot box-03-weave-on | WEAVE on (new)
+press MENU
+wait 0.3
+shot menu-weave | WEAVE's settings
+press B
+press A
+lights
+press RIGHT
+shot box-04-pattern | Box 4: PATTERN
+press MENU
+wait 0.3
+shot menu-pattern | PATTERN's settings (the longest list)
+press B
+press RIGHT
+shot box-05-geo | Box 5: GEO
+press RIGHT
+shot box-06-mirror | Box 6: MIRROR
+press RIGHT
+shot box-07-bend | Box 7: BEND
+press RIGHT
+shot box-08-key | Box 8: KEY
+press RIGHT
+shot box-09-glitch | Box 9: GLITCH
+press RIGHT
+shot box-10-ink | Box 10: INK, off
+press A
+lights INK
+wait 4
+shot box-10-ink-on | INK on (new)
+press MENU
+wait 0.3
+shot menu-ink | INK's settings
+press B
+press A
+lights
+press RIGHT
+shot box-11-melt | Box 11: MELT, off
+press A
+lights MLT
+wait 5
+shot box-11-melt-on | MELT on (new)
+press MENU
+wait 0.3
+shot menu-melt | MELT's settings
+press B
+press A
+lights
+press RIGHT
+shot box-12-weather | Box 12: WEATHER, off
+press A
+lights WTH
+wait 12
+shot box-12-weather-on | WEATHER on for 12 seconds (new)
+press MENU
+wait 0.3
+shot menu-weather | WEATHER's settings
+press B
+press A
+lights
+press RIGHT
+shot box-13-growth | Box 13: GROWTH, off
+press A
+lights GRW
+wait 10
+shot box-13-growth-on | GROWTH on for 10 seconds (new)
+press MENU
+wait 0.3
+shot menu-growth | GROWTH's settings
+press B
+press A
+lights
+press RIGHT
+shot box-14-feedback | Box 14: FEEDBACK
+press RIGHT
+shot box-15-scan | Box 15: SCAN
+press RIGHT
+shot box-16-color | Box 16: COLOR
+
+# ---- every light at once, then everything off again
+all-boxes A
+lights CLP TIM WVE PAT GEO MIR BND KEY GLT INK MLT WTH GRW FBK SCN COL
+wait 3
+shot all-lights | All 16 lights on
+all-boxes A
+lights
+wait 1
+
+# ---- LOOKS
+hold X 0.8
+wait 0.5
+shot looks | LOOKS (hold X)
+press DOWN 2
+press A
+wait 0.5
+lights ?
+shot looks-used | LOOKS, one of them in use
+press B
+wait 3
+shot look | A look, on the picture
+
+# ---- SURPRISE: SELECT + Y
+down SELECT
+press Y
+up SELECT
+wait 0.5
+shot surprise | SURPRISE, right after
+wait 3
+shot surprise-later | SURPRISE, 3 seconds later
+down SELECT
+press Y
+up SELECT
+wait 4
+shot surprise-2 | SURPRISE again
+
+# ---- a recording
+press START
+wait 2
+shot-nostrip recording | Recording: only the picture and a red dot
+press SELECT
+wait 1
+shot recording-text | Recording, with the text brought back
+press START
+wait 0.5
+shot recording-saved | Recording stopped and saved
+hold START 0.8
+wait 2
+shot-nostrip clips-after | CLIPS again, with the new recording in it
+press B
+wait 0.5
+
+quit

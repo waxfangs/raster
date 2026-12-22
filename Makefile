@@ -33,7 +33,20 @@ blooptest: test/blooptest.c bloop.c bloop.h
 camtest: test/camtest.c test/fakecam.h test/fakecam_ctl.h cam.c cam.h video.c video.h log.c
 > $(CC) -O2 -g -Wall -Wextra -std=gnu99 -DCAM_FAKE $(CAMTEST_FLAGS) -I. -I$(FF)/include -o $@ test/camtest.c cam.c video.c log.c $(FFLIBS) -lpthread -lm
 
-clean:
-> rm -rf raster dist enginetest blooptest camtest
+# the screenshot test: the whole app without a screen, driven by test/shots.txt, pictures in
+# shots/ (needs Mesa, SDL 2, Python with Pillow, and FF pointing at an FFmpeg for this computer).
+# test/shottest.c stands in for the clock and the dice, so every run gives the same pictures.
+WRAP = -Wl,--wrap=SDL_GetPerformanceCounter,--wrap=SDL_GetPerformanceFrequency,--wrap=SDL_GL_SwapWindow,--wrap=srand,--wrap=video_frame
+shottest: $(SRC) test/shottest.c $(wildcard *.h)
+> $(CC) $(CFLAGS) -DRASTER_TEST $(shell sdl2-config --cflags) -I$(FF)/include -o $@ $(SRC) test/shottest.c $(WRAP) $(FFLIBS) $(shell sdl2-config --libs) -ldl -lpthread -lm
 
-.PHONY: trimui clean
+shotclips: test/shotclips.c rec.c rec.h video.c video.h log.c
+> $(CC) -O2 -Wall -Wextra -std=gnu99 -I$(FF)/include -o $@ test/shotclips.c rec.c video.c log.c $(FFLIBS) -lpthread -lm
+
+shots: shottest shotclips
+> python3 test/shots.py --out shots
+
+clean:
+> rm -rf raster dist enginetest blooptest camtest shottest shotclips shots
+
+.PHONY: trimui clean shots
