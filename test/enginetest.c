@@ -65,6 +65,12 @@ static void l_mir_half(Proc *p) { SOLO(PR_MIR); p[PR_MIR].v[0] = 0; }
 static void l_mir_kal(Proc *p) { SOLO(PR_MIR); p[PR_MIR].v[0] = 5; p[PR_MIR].v[1] = 4; p[PR_MIR].x = .2f; p[PR_MIR].y = .6f; p[PR_MIR].v[2] = 1; }
 static void l_key_echo(Proc *p) { SOLO(PR_KEY); p[PR_KEY].v[0] = 1; p[PR_KEY].v[1] = 0; p[PR_KEY].x = .45f; p[PR_KEY].v[2] = 4; p[PR_KEY].px = .4f; }
 static void l_key_pat(Proc *p) { SOLO(PR_KEY); p[PR_KEY].v[0] = 1; p[PR_KEY].v[1] = 3; p[PR_PAT].v[0] = 3; p[PR_PAT].x = .25f; p[PR_PAT].y = .9f; p[PR_KEY].v[2] = 0; }
+static void l_pat2_bend(Proc *p) { SOLO(PR_PAT); p[PR_PAT].v[0] = 0; p[PR_PAT].v[4] = 1; p[PR_PAT].v[5] = 5; p[PR_PAT].x = .35f; p[PR_PAT].y = .6f; p[PR_PAT].v[2] = 4; p[PR_PAT].amt = 1; }
+static void l_pat2_blend(Proc *p) { SOLO(PR_PAT); p[PR_PAT].v[0] = 1; p[PR_PAT].v[4] = 2; p[PR_PAT].v[5] = 2; p[PR_PAT].v[6] = 1; p[PR_PAT].x = .3f; p[PR_PAT].y = .5f; p[PR_PAT].v[2] = 2; p[PR_PAT].amt = .8f; }
+static void l_pat2_cross(Proc *p) { SOLO(PR_PAT); p[PR_PAT].v[0] = 0; p[PR_PAT].v[4] = 3; p[PR_PAT].v[5] = 1; p[PR_PAT].v[6] = 3; p[PR_PAT].x = .45f; p[PR_PAT].y = .7f; p[PR_PAT].v[2] = 4; p[PR_PAT].amt = 1; }
+static void l_pat2_color(Proc *p) { SOLO(PR_PAT); p[PR_PAT].v[0] = 6; p[PR_PAT].v[4] = 1; p[PR_PAT].v[5] = 0; p[PR_PAT].v[6] = 2; p[PR_PAT].x = .25f; p[PR_PAT].y = .3f; p[PR_PAT].v[2] = 2; p[PR_PAT].amt = .7f; }
+static void l_pat2_warp(Proc *p) { SOLO(PR_PAT); p[PR_PAT].v[0] = 1; p[PR_PAT].v[1] = 1; p[PR_PAT].v[4] = 1; p[PR_PAT].v[5] = 6; p[PR_PAT].v[6] = 1; p[PR_PAT].x = .3f; p[PR_PAT].amt = 1; }
+static void l_key_pat2(Proc *p) { l_key_pat(p); p[PR_PAT].v[4] = 3; p[PR_PAT].v[5] = 1; p[PR_PAT].v[6] = 4; }
 static void l_glt_sort(Proc *p) { SOLO(PR_GLT); p[PR_GLT].v[0] = 0; p[PR_GLT].x = .35f; p[PR_GLT].y = .9f; p[PR_GLT].v[2] = 2; }
 static void l_glt_block(Proc *p) { SOLO(PR_GLT); p[PR_GLT].v[0] = 1; p[PR_GLT].x = .7f; p[PR_GLT].y = .3f; }
 static void l_glt_mosh(Proc *p) { SOLO(PR_GLT); p[PR_GLT].v[0] = 2; p[PR_GLT].x = .9f; p[PR_GLT].y = .6f; }
@@ -87,6 +93,8 @@ static const Look LOOKS[] = {
     { "glt_sort", l_glt_sort }, { "glt_block", l_glt_block }, { "glt_mosh", l_glt_mosh }, { "glt_dither", l_glt_dither },
     { "glt_half", l_glt_half }, { "scan_h", l_scan_h }, { "scan_grid", l_scan_grid }, { "scan_rings", l_scan_rings },
     { "combo3", l_combo3 }, { "combo4", l_combo4 },
+    { "pat2_bend", l_pat2_bend }, { "pat2_blend", l_pat2_blend }, { "pat2_cross", l_pat2_cross }, { "pat2_color", l_pat2_color },
+    { "pat2_warp", l_pat2_warp }, { "key_pat2", l_key_pat2 },
 };
 
 int main(int argc, char **argv)
@@ -199,6 +207,34 @@ int main(int argc, char **argv)
             pr[PR_KEY].v[KEY_ROW_FROM] = round ? KEY_FROM_LOOP : KEY_FROM_BOUNCE;
         }
         printf("B LOOP: %s\n", bad ? "FAILED" : "good");
+        if (bad) return 1;
+    }
+
+    /* looks.cfg from before LAYER 2 (8 settings a line): PATTERN's wobble rows must land in
+     * the wobble rows, not in LAYER 2; then save and load again in the new form */
+    {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/looks-old.cfg", argv[3]);
+        FILE *f = fopen(path, "w");
+        fprintf(f, "# RASTER looks 2\n");
+        fprintf(f, "30 PAT 1 0.4000 0.5000 0.0000 0.0000 0.6000 6.0000 0.0000 2.0000 1.0000 2.0000 3.0000 1.0000 2.0000\n");
+        fprintf(f, "30 FBK 1 0.5800 0.7500 0.0000 0.0000 0.9000 1.0000 0.4500 2.0000 3.0000 1.0000 0.0000 0.0000 0.0000\n");
+        fclose(f);
+        looks_load(path);
+        Proc q[PR_COUNT];
+        int bad = !looks_get(29, q);
+        const ProcDef *d = &PROC_DEF[PR_PAT];
+        const Proc *a = &q[PR_PAT];
+        if (!bad && (a->v[0] != 6 || a->v[2] != 2 || a->v[3] != 1 || a->v[4] != 0 || a->v[5] != 1 || a->v[6] != 0
+            || a->v[ROW_WOBBLE(d)] != 2 || a->v[ROW_WSHAPE(d)] != 3 || a->v[ROW_WMOVES(d)] != 1 || a->v[ROW_WFROM(d)] != 2
+            || !a->on || q[PR_FEED].v[1] < .44f || q[PR_FEED].v[2] != 2)) bad = 1;
+        q[PR_PAT].v[4] = 3; q[PR_PAT].v[5] = 4; q[PR_PAT].v[6] = 2;
+        if (!bad && !looks_save(30, q, path)) bad = 1;
+        looks_load(path);
+        Proc r[PR_COUNT];
+        if (!bad && (!looks_get(30, r) || r[PR_PAT].v[4] != 3 || r[PR_PAT].v[5] != 4 || r[PR_PAT].v[6] != 2
+            || r[PR_PAT].v[ROW_WOBBLE(d)] != 2 || r[PR_PAT].v[ROW_WFROM(d)] != 2)) bad = 1;
+        printf("looks.cfg (old and new): %s\n", bad ? "FAILED" : "good");
         if (bad) return 1;
     }
     return 0;

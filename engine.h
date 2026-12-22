@@ -26,7 +26,7 @@
 /* in chain order: the screen shows them in this order too */
 enum { PR_CLIP, PR_TIME, PR_PAT, PR_GEO, PR_MIR, PR_BEND, PR_KEY, PR_GLT, PR_FEED, PR_SCAN, PR_COLOR, PR_COUNT };
 
-#define MAX_ROWS 8
+#define MAX_ROWS 12
 enum { ROW_CHOICE, ROW_LEVEL };
 typedef struct {
     const char *label;

@@ -1,5 +1,6 @@
 /* RASTER - looks (see looks.h) */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include <unistd.h>
@@ -85,23 +86,37 @@ int looks_get(int i, Proc out[PR_COUNT])
 
 static float lim(float v, float a, float b) { return isfinite(v) ? (v < a ? a : v > b ? b : v) : a; }
 
-/* one line for each process: look number, its code, on, x, y, px, py, amount, settings */
+/* one line for each process: look number, its code, on, x, y, px, py, amount, settings.
+ * "looks 3" files have a value for every settings row (MAX_ROWS). Older ones have 8, from
+ * before PATTERN had LAYER 2: its wobble rows move down past the three new rows. */
 void looks_load(const char *path)
 {
     FILE *f = fopen(path, "r");
     if (!f) return;
-    char line[300], code[8];
-    int shift = LOOK_FACTORY, seen = 0;     /* an older file (no header) has MINE 1-12: they now live from slot 26 */
+    char line[400], code[8];
+    int shift = LOOK_FACTORY, seen = 0, ver = 1;   /* an older file (no header) has MINE 1-12: they now live from slot 26 */
     while (fgets(line, sizeof(line), f)) {
-        int n, o;
+        int n, o, used = 0;
         Proc q;
         memset(&q, 0, sizeof(q));
         float *v = q.v;
-        if (!seen) { seen = 1; if (!strncmp(line, "# RASTER looks 2", 16)) { shift = 0; continue; } }
-        if (line[0] == '#' || sscanf(line, "%d %7s %d %f %f %f %f %f %f %f %f %f %f %f %f %f", &n, code, &o, &q.x, &q.y, &q.px, &q.py, &q.amt,
-                                     &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]) != 16 || (n += shift) < 1 || n > LOOK_SLOTS) continue;
+        if (!seen) {
+            seen = 1;
+            if (!strncmp(line, "# RASTER looks 3", 16)) { shift = 0; ver = 3; continue; }
+            if (!strncmp(line, "# RASTER looks 2", 16)) { shift = 0; ver = 2; continue; }
+        }
+        if (line[0] == '#' || sscanf(line, "%d %7s %d %f %f %f %f %f%n", &n, code, &o, &q.x, &q.y, &q.px, &q.py, &q.amt, &used) != 8
+            || (n += shift) < 1 || n > LOOK_SLOTS) continue;
+        int want = ver >= 3 ? MAX_ROWS : 8, got = 0;
+        char *s = line + used, *e;
+        while (got < want) { float x = strtof(s, &e); if (e == s) break; v[got++] = x; s = e; }
+        if (got != want) continue;
         for (int p = 0; p < PR_COUNT; p++) {
             if (strcmp(code, PROC_DEF[p].code)) continue;
+            if (ver < 3 && p == PR_PAT) {          /* old PATTERN: SHAPE USE BLEND MOTION, then the four wobble rows */
+                for (int r = 3; r >= 0; r--) v[ROW_WOBBLE(&PROC_DEF[p]) + r] = v[4 + r];
+                v[4] = 0; v[5] = 1; v[6] = 0;      /* LAYER 2 off, SHAPE 2 rings, COLORS grey */
+            }
             if (!saved[n - 1]) { for (int k = 0; k < PR_COUNT; k++) { proc_default(k, &mine[n - 1][k]); mine[n - 1][k].on = 0; } saved[n - 1] = 1; }
             q.on = o != 0;
             q.x = lim(q.x, 0, 1); q.y = lim(q.y, 0, 1); q.amt = lim(q.amt, 0, 1); q.px = lim(q.px, -1, 1); q.py = lim(q.py, -1, 1);
@@ -122,7 +137,7 @@ static int write_all(const char *path)
     snprintf(tmp, sizeof(tmp), "%s.new", path);      /* write a new file, then swap: a power cut can't lose the old one */
     FILE *f = fopen(tmp, "w");
     if (!f) return 0;
-    fprintf(f, "# RASTER looks 2\n");
+    fprintf(f, "# RASTER looks 3\n");
     for (int n = 0; n < LOOK_SLOTS; n++)
         for (int k = 0; saved[n] && k < PR_COUNT; k++) {
             const Proc *q = &mine[n][k];

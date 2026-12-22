@@ -29,7 +29,7 @@
 #include "bloop.h"
 #include "cam.h"
 
-#define VERSION "0.10.1"
+#define VERSION "0.11.0"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30
@@ -1687,20 +1687,21 @@ static void draw_hud(int sw, int sh, double now, float fps)
             hud_frame(mx * k, my * k, mw * k, mh * k, 1 * k, C_LINE);
             T(mx + 20, my + 14, 30, C_AMBER, d->name);
             T(mx + mw - 170, my + 22, 15, 0xa3a19aff, "SETTINGS");
+            float pitch = d->nrows > 8 ? 396.f / d->nrows : 48.f, bar = pitch - 18 < 30 ? pitch - 13 : 30;   /* longer lists sit closer */
             for (int r = 0; r < d->nrows; r++) {
-                float ry = my + 60 + r * 48;
+                float ry = my + 60 + r * pitch;
                 int s = r == menu_row;
-                if (s) R(mx + 8, ry - 4, mw - 16, 44, 0xffb02e24u);
+                if (s) R(mx + 8, ry - 4, mw - 16, pitch - 4, 0xffb02e24u);
                 if (r == ROW_WOBBLE(d)) R(mx + 20, ry - 6, mw - 40, 1, C_LINE);
                 T(mx + 20, ry, 20, s ? C_AMBER : C_TEXT, d->row[r].label);
                 proc_rowtext(sel, p, r, b, sizeof(b));
                 float vw = hud_text_w(20 * k, b) / k;
                 T(mx + mw - 20 - vw, ry, 20, s ? C_AMBER : 0xb9b7aeff, b);
-                if (d->row[r].type == ROW_LEVEL) { R(mx + 20, ry + 30, mw - 40, 5, 0x26262aff); R(mx + 20, ry + 30, (mw - 40) * p->v[r], 5, s ? C_AMBER : C_DIM); }
+                if (d->row[r].type == ROW_LEVEL) { R(mx + 20, ry + bar, mw - 40, 5, 0x26262aff); R(mx + 20, ry + bar, (mw - 40) * p->v[r], 5, s ? C_AMBER : C_DIM); }
                 else {
                     float seg = (mw - 40) / d->row[r].n;
                     for (int c = 0; c < d->row[r].n; c++)
-                        R(mx + 20 + c * seg + 1, ry + 30, seg - 2, 5, c == (int)p->v[r] ? (s ? C_AMBER : C_TEAL) : 0x26262aff);
+                        R(mx + 20 + c * seg + 1, ry + bar, seg - 2, 5, c == (int)p->v[r] ? (s ? C_AMBER : C_TEAL) : 0x26262aff);
                 }
             }
             static const char *from[3] = { "by itself", "pushed by the wobble before it", "with the picture's brightness" };

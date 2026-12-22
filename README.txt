@@ -1,4 +1,4 @@
-RASTER 0.10 - a video processor for the TrimUI Brick Pro (unit 1)
+RASTER 0.11 - a video processor for the TrimUI Brick Pro (unit 1)
 
 INSTALLING: merge the Apps folder onto the SD card. If your computer or iPad asks to
 "Replace" the Apps folder, don't: that would delete your other apps and clips. Open
@@ -11,7 +11,7 @@ The picture runs through these processes, left to right:
   CLP  CLIP      how the clip plays: forward, reverse or bounce, an eighth to double speed
   TIM  TIME      each part of the picture comes from a different moment (slit-scan)
   PAT  PATTERN   waves, rings, spiral, checker, dots, noise, plasma: mixed in, bending
-                 the picture, or a matte for KEY
+                 the picture, or a matte for KEY. A second layer can push it around
   GEO  GEO       turn, zoom, pan, tile, pixelate, spin
   MIR  MIRROR    mirror a half or a quarter, or a kaleidoscope (2 to 16 slices)
   BND  BEND      the picture warps itself, by its edges, brightness, color, waves or noise
@@ -95,6 +95,17 @@ LOOP: press SELECT + A and move the sticks and triggers (up to 20 seconds; LEARN
 
 SNAPSHOT: click the right stick, any time, even while recording. 640x480 PNG, none of
   the screen text. If the click does nothing, see raw_r3 in controls.cfg.
+
+PATTERN'S SECOND LAYER (in PATTERN's settings): a second shape, a little bigger, turning
+  and drifting the other way to the first, so the two keep pushing each other.
+  LAYER 2   OFF, BEND (the second shape pushes the first around: liquid, marbled),
+            BLEND (the two mixed half and half), CROSS (the two multiplied: moire)
+  SHAPE 2   which shape the second layer is (rings to start)
+  COLORS    GREY, or two colors: the first layer gets one, the second the other.
+            Colors show when PATTERN is mixed in, or as KEY's B FROM PATTERN.
+  Your sticks still move the first layer, and the second follows along. With USE: BEND,
+  a crossed or bent pattern melts the picture itself. SURPRISE uses all of this too.
+  Looks you saved before keep working, with LAYER 2 off.
 
 WOBBLE (in every process's settings) moves a setting by itself. WOBBLE MOVES picks
 which one. WOBBLE FROM picks what drives it: its own CLOCK, the CHAIN (the wobble of

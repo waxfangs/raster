@@ -21,11 +21,14 @@ const ProcDef PROC_DEF[PR_COUNT] = {
         { "SHAPE", ROW_CHOICE, 6, { "SWEEP X", "SWEEP Y", "RADIAL", "BRIGHT", "DARK", "WAVES" } },
         { "BLEND", ROW_CHOICE, 2, { "SMOOTH", "STEPPED" } },
         WOBBLE_ROWS } },
-    { "PAT", "PATTERN", "SCALE", "EDGE", "TURN/PHASE", 8, {
+    { "PAT", "PATTERN", "SCALE", "EDGE", "TURN/PHASE", 11, {
         { "SHAPE", ROW_CHOICE, 7, { "WAVES", "RINGS", "SPIRAL", "CHECKER", "DOTS", "NOISE", "PLASMA" } },
         { "USE", ROW_CHOICE, 3, { "MIX IN", "BEND", "MATTE ONLY" } },
         { "BLEND", ROW_CHOICE, 5, { "ADD", "MULTIPLY", "SCREEN", "DIFFERENCE", "OVER" } },
         { "MOTION", ROW_CHOICE, 4, { "STILL", "SLOW", "MEDIUM", "FAST" } },
+        { "LAYER 2", ROW_CHOICE, 4, { "OFF", "BEND", "BLEND", "CROSS" } },
+        { "SHAPE 2", ROW_CHOICE, 7, { "WAVES", "RINGS", "SPIRAL", "CHECKER", "DOTS", "NOISE", "PLASMA" } },
+        { "COLORS", ROW_CHOICE, 5, { "GREY", "AMBER/TEAL", "RED/CYAN", "LIME/VIOLET", "GOLD/BLUE" } },
         WOBBLE_ROWS } },
     { "GEO", "GEO", "TURN", "ZOOM", "PAN", 8, {
         { "TILE", ROW_CHOICE, 6, { "1", "2 x 2", "3 x 3", "4 x 4", "6 x 6", "8 x 8" } },
@@ -80,7 +83,7 @@ void proc_default(int p, Proc *o)
     switch (p) {
     case PR_CLIP:  o->x = .5f;  o->y = .5f;  break;
     case PR_TIME:  o->x = .5f;  o->y = 0.f;  break;
-    case PR_PAT:   o->x = .3f;  o->y = .2f;  o->amt = .5f; o->v[3] = 1; break;
+    case PR_PAT:   o->x = .3f;  o->y = .2f;  o->amt = .5f; o->v[3] = 1; o->v[5] = 1; break;   /* SHAPE 2: rings */
     case PR_GEO:   o->x = .5f;  o->y = .5f;  break;
     case PR_MIR:   o->x = 0.f;  o->y = .5f;  o->v[0] = 5; o->v[1] = 4; break;
     case PR_BEND:  o->x = .25f; o->y = .3f; o->v[2] = 1; break;
@@ -345,28 +348,44 @@ static const char *FS_TILE =
     "uniform vec2 u_grid, u_cell, u_inset;\n"
     "void main(){ gl_FragColor = vec4(texture2D(u_atlas, (u_cell + clamp(v_uv, u_inset, 1.0 - u_inset)) / u_grid).rgb, 1.0); }\n";
 
-/* PATTERN: waves, shapes and noise, grey, soft to hard-edged */
+/* PATTERN: waves, shapes and noise, soft to hard-edged. LAYER 2 is a second shape, a bit
+ * bigger, turning and moving the other way: it BENDs the first (pushes it around), BLENDs
+ * with it, or CROSSes it (the two multiplied: moire). COLORS paints the first layer one
+ * color and the second another. The grey pattern always goes in alpha too, for bending
+ * and mattes; the colors are only for mixing in (and KEY's B FROM PATTERN). */
 static const char *FS_PAT =
-    "uniform float u_scale, u_edge, u_shape, u_tm, u_rot, u_off;\n"
+    "uniform float u_scale, u_edge, u_shape, u_tm, u_rot, u_off, u_l2, u_shape2, u_tint;\n"
+    "uniform vec3 u_ca, u_cb;\n"
+    "vec2 turn(vec2 q, float a){ float c = cos(a), s = sin(a); return mat2(c, s, -s, c) * q; }\n"
+    "float pshape(vec2 q, float sh, float f, float ph){\n"
+    "  if (sh < 0.5) return 0.5 + 0.5 * sin(q.x * f * 3.1416 + ph * 2.0);\n"
+    "  if (sh < 1.5) return 0.5 + 0.5 * sin(length(q) * f * 6.2832 - ph * 2.0);\n"
+    "  if (sh < 2.5) return 0.5 + 0.5 * sin(atan(q.y, q.x) * 3.0 + length(q) * f * 6.2832 - ph * 2.0);\n"
+    "  if (sh < 3.5) return 0.5 + 0.5 * sin(q.x * f * 3.1416 + ph) * sin(q.y * f * 3.1416 - ph);\n"
+    "  if (sh < 4.5) { vec2 g = fract(q * f * 0.5 + vec2(ph * 0.1, 0.0)) - 0.5; return clamp(1.0 - length(g) * 2.0, 0.0, 1.0); }\n"
+    "  if (sh < 5.5) { vec2 n = q * f * 0.5;\n"
+    "    return vnoise(n + vec2(ph * 0.3, -ph * 0.2)) * 0.55 + vnoise(n * 2.1 - vec2(ph * 0.4, 0.0)) * 0.3 + vnoise(n * 4.3 + ph * 0.2) * 0.15; }\n"
+    "  return 0.5 + (sin(q.x * f * 2.0 + ph * 2.0) + sin(q.y * f * 1.7 - ph * 1.3) + sin((q.x + q.y) * f * 1.3 + ph)\n"
+    "             + sin(length(q) * f * 2.5 - ph * 1.7)) * 0.125;\n"
+    "}\n"
     "void main(){\n"
-    "  vec2 q = (v_uv - 0.5) * vec2(1.333, 1.0);\n"
-    "  float c = cos(u_rot), s = sin(u_rot);\n"
-    "  q = mat2(c, s, -s, c) * q;\n"
+    "  vec2 q0 = (v_uv - 0.5) * vec2(1.333, 1.0);\n"
+    "  vec2 q = turn(q0, u_rot);\n"
     "  float f = mix(1.0, 40.0, u_scale * u_scale);\n"
     "  float ph = u_tm + u_off * 3.1416;\n"
-    "  float v;\n"
-    "  if (u_shape < 0.5) v = 0.5 + 0.5 * sin(q.x * f * 3.1416 + ph * 2.0);\n"
-    "  else if (u_shape < 1.5) v = 0.5 + 0.5 * sin(length(q) * f * 6.2832 - ph * 2.0);\n"
-    "  else if (u_shape < 2.5) v = 0.5 + 0.5 * sin(atan(q.y, q.x) * 3.0 + length(q) * f * 6.2832 - ph * 2.0);\n"
-    "  else if (u_shape < 3.5) v = 0.5 + 0.5 * sin(q.x * f * 3.1416 + ph) * sin(q.y * f * 3.1416 - ph);\n"
-    "  else if (u_shape < 4.5) { vec2 g = fract(q * f * 0.5 + vec2(ph * 0.1, 0.0)) - 0.5; v = clamp(1.0 - length(g) * 2.0, 0.0, 1.0); }\n"
-    "  else if (u_shape < 5.5) { vec2 n = q * f * 0.5;\n"
-    "    v = vnoise(n + vec2(ph * 0.3, -ph * 0.2)) * 0.55 + vnoise(n * 2.1 - vec2(ph * 0.4, 0.0)) * 0.3 + vnoise(n * 4.3 + ph * 0.2) * 0.15; }\n"
-    "  else v = 0.5 + (sin(q.x * f * 2.0 + ph * 2.0) + sin(q.y * f * 1.7 - ph * 1.3) + sin((q.x + q.y) * f * 1.3 + ph)\n"
-    "             + sin(length(q) * f * 2.5 - ph * 1.7)) * 0.125;\n"
-    "  float w = mix(0.5, 0.004, u_edge);\n"
-    "  v = smoothstep(0.5 - w, 0.5 + w, v);\n"
-    "  gl_FragColor = vec4(vec3(v), 1.0);\n"
+    "  float w = 0.5;\n"
+    "  if (u_l2 > 0.5) {\n"
+    "    w = pshape(turn(q0, 0.9 - u_rot * 0.6), u_shape2, f * 0.62, 1.7 - ph * 1.3);\n"
+    "    if (u_l2 < 1.5) q += turn(vec2(w - 0.5), ph * 0.21) * min(4.0 / f, 0.8);\n"
+    "  }\n"
+    "  float v = pshape(q, u_shape, f, ph);\n"
+    "  if (u_l2 > 1.5 && u_l2 < 2.5) v = (v + w) * 0.5;\n"
+    "  else if (u_l2 > 2.5) v = clamp(0.5 + (v - 0.5) * (w - 0.5) * 2.5, 0.0, 1.0);\n"
+    "  float e = mix(0.5, 0.004, u_edge);\n"
+    "  v = smoothstep(0.5 - e, 0.5 + e, v);\n"
+    "  vec3 c = vec3(v);\n"
+    "  if (u_tint > 0.5) c = v * mix(u_ca, u_cb, u_l2 > 0.5 ? smoothstep(0.5 - e, 0.5 + e, w) : 0.0);\n"
+    "  gl_FragColor = vec4(c, v);\n"
     "}\n";
 
 /* PATTERN used on the picture: mixed in with a blend mode, or bending it */
@@ -377,9 +396,9 @@ static const char *FS_PATUSE =
     "void main(){\n"
     "  if (u_use > 0.5) {\n"
     "    vec2 r = u_px * 2.0;\n"
-    "    float v = texture2D(u_pat, v_uv).r;\n"
-    "    float gx = texture2D(u_pat, v_uv + vec2(r.x, 0.0)).r - texture2D(u_pat, v_uv - vec2(r.x, 0.0)).r;\n"
-    "    float gy = texture2D(u_pat, v_uv + vec2(0.0, r.y)).r - texture2D(u_pat, v_uv - vec2(0.0, r.y)).r;\n"
+    "    float v = texture2D(u_pat, v_uv).a;\n"
+    "    float gx = texture2D(u_pat, v_uv + vec2(r.x, 0.0)).a - texture2D(u_pat, v_uv - vec2(r.x, 0.0)).a;\n"
+    "    float gy = texture2D(u_pat, v_uv + vec2(0.0, r.y)).a - texture2D(u_pat, v_uv - vec2(0.0, r.y)).a;\n"
     "    vec2 d = vec2(gx, gy) * 6.0 + (v - 0.5) * vec2(cos(u_ang), sin(u_ang));\n"
     "    gl_FragColor = vec4(texture2D(u_in, edge(v_uv + d * u_amt * 0.08, 1.0)).rgb, 1.0);\n"
     "    return;\n"
@@ -449,7 +468,7 @@ static const char *FS_KEY =
     "    float dh = abs(fract(h - u_th + 0.5) - 0.5) * 2.0;\n"
     "    m = 1.0 - (1.0 - smoothstep(s * 0.6, s * 0.6 + 0.1, dh)) * smoothstep(0.03, 0.1, length(iq));\n"
     "  }\n"
-    "  else if (u_by < 3.5) m = smoothstep(u_th - s, u_th + s, texture2D(u_pat, v_uv).r);\n"
+    "  else if (u_by < 3.5) m = smoothstep(u_th - s, u_th + s, texture2D(u_pat, v_uv).a);\n"
     "  else m = 1.0;\n"
     "  vec3 o;\n"
     "  if (u_blend < 0.5) o = b;\n"
@@ -950,6 +969,19 @@ void engine_step(const Proc set[PR_COUNT], float t, float dt, int flash_limit, i
             glUniform1f(U("u_tm"), pat_tm);
             glUniform1f(U("u_rot"), p->px * 3.1416f);
             glUniform1f(U("u_off"), p->py);
+            static const float pal[5][6] = {
+                { 1, 1, 1, 1, 1, 1 },
+                { 1.f, .64f, .18f,   .12f, .78f, .72f },     /* amber, teal */
+                { 1.f, .22f, .16f,   .2f, .85f, 1.f },       /* red, cyan */
+                { .62f, 1.f, .2f,    .62f, .3f, 1.f },       /* lime, violet */
+                { 1.f, .85f, .4f,    .2f, .35f, 1.f },       /* gold, blue */
+            };
+            int pc = (int)p->v[6] % 5;
+            glUniform1f(U("u_l2"), (float)((int)p->v[4] & 3));
+            glUniform1f(U("u_shape2"), p->v[5]);
+            glUniform1f(U("u_tint"), pc ? 1.f : 0.f);
+            glUniform3f(U("u_ca"), pal[pc][0], pal[pc][1], pal[pc][2]);
+            glUniform3f(U("u_cb"), pal[pc][3], pal[pc][4], pal[pc][5]);
             draw_full(&pat);
         }
         if (p->on && (int)p->v[1] < 2) {
