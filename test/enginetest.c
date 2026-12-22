@@ -82,6 +82,35 @@ static void l_scan_rings(Proc *p) { SOLO(PR_SCAN); p[PR_SCAN].v[0] = 3; p[PR_SCA
 static void l_combo3(Proc *p) { l_mir_kal(p); p[PR_SCAN].on = 1; p[PR_SCAN].v[1] = 3; p[PR_SCAN].x = .4f; p[PR_SCAN].y = .5f; l_feed_tunnel(p); }
 static void l_combo4(Proc *p) { l_geo_tile(p); p[PR_GLT].on = 1; p[PR_GLT].v[0] = 3; p[PR_GLT].v[3] = 1; p[PR_KEY].on = 1; p[PR_KEY].v[0] = 2; p[PR_KEY].v[1] = 4; p[PR_KEY].v[2] = 4; p[PR_PAT].v[0] = 1; }
 
+/* 0.12 */
+static void l_wve(Proc *p) { SOLO(PR_WEAVE); }
+static void l_wve_turned(Proc *p) { SOLO(PR_WEAVE); p[PR_WEAVE].v[0] = 1; p[PR_WEAVE].v[1] = 2; p[PR_WEAVE].v[2] = 2; p[PR_WEAVE].x = .6f; p[PR_WEAVE].y = .2f; }
+static void l_wve_neg(Proc *p) { SOLO(PR_WEAVE); p[PR_WEAVE].v[0] = 3; p[PR_WEAVE].v[1] = 4; p[PR_WEAVE].v[2] = 0; p[PR_WEAVE].x = .9f; p[PR_WEAVE].y = .55f; p[PR_WEAVE].px = .4f; }
+static void l_ink(Proc *p) { SOLO(PR_INK); }
+static void l_ink_hue(Proc *p) { SOLO(PR_INK); p[PR_INK].v[1] = 1; p[PR_INK].v[2] = 1; p[PR_INK].px = .6f; p[PR_INK].x = .8f; p[PR_INK].y = .85f; }
+static void l_ink_edges(Proc *p) { SOLO(PR_INK); p[PR_INK].v[0] = 2; p[PR_INK].v[1] = 4; p[PR_INK].v[2] = 2; p[PR_INK].px = .9f; p[PR_INK].py = .5f; p[PR_INK].y = .9f; }
+static void l_mlt(Proc *p) { SOLO(PR_MELT); }
+static void l_mlt_drops(Proc *p) { SOLO(PR_MELT); p[PR_MELT].v[1] = 2; p[PR_MELT].x = .7f; p[PR_MELT].y = .95f; }
+static void l_mlt_dark(Proc *p) { SOLO(PR_MELT); p[PR_MELT].v[0] = 1; p[PR_MELT].x = .6f; p[PR_MELT].y = .9f; p[PR_MELT].px = .25f; }
+static void l_mlt_all(Proc *p) { SOLO(PR_MELT); p[PR_MELT].v[0] = 2; p[PR_MELT].v[1] = 1; p[PR_MELT].x = .5f; p[PR_MELT].y = .85f; }
+static void wth(Proc *p, int m, int g) { SOLO(PR_WTH); p[PR_WTH].v[0] = m; p[PR_WTH].v[1] = g; p[PR_WTH].x = .95f; }
+static void l_wth_fresco(Proc *p) { wth(p, 0, 1); }
+static void l_wth_rust(Proc *p) { wth(p, 1, 1); }
+static void l_wth_lichen(Proc *p) { wth(p, 2, 2); }
+static void l_wth_frost(Proc *p) { wth(p, 3, 0); }
+static void l_wth_ash(Proc *p) { wth(p, 4, 1); }
+static void grw(Proc *p, int f, int s) { SOLO(PR_GROW); p[PR_GROW].v[0] = f; p[PR_GROW].v[1] = s; p[PR_GROW].x = 1; }
+static void l_grw_coral(Proc *p) { grw(p, 0, 0); }
+static void l_grw_spots(Proc *p) { grw(p, 1, 1); }
+static void l_grw_maze(Proc *p) { grw(p, 2, 2); }
+static void l_grw_worms(Proc *p) { grw(p, 3, 3); }
+static void l_grw_holes(Proc *p) { grw(p, 4, 1); p[PR_GROW].v[2] = 1; }
+static void l_new_mix1(Proc *p) { l_wve(p); p[PR_FEED].on = 1; p[PR_COLOR].on = 1; p[PR_COLOR].v[0] = 1; }
+static void l_new_mix2(Proc *p) { l_ink_hue(p); p[PR_MIR].on = 1; }
+static void l_new_mix3(Proc *p) { l_mlt(p); p[PR_GLT].on = 1; p[PR_GLT].v[0] = 2; p[PR_GROW].on = 1; p[PR_GROW].v[1] = 1; }
+static void l_new_mix4(Proc *p) { l_wth_lichen(p); p[PR_SCAN].on = 1; p[PR_SCAN].v[3] = 2; p[PR_SCAN].amt = .5f; p[PR_WEAVE].on = 1; }
+static void l_new_all(Proc *p) { for (int q = PR_TIME; q < PR_COUNT; q++) p[q].on = 1; }
+
 static const Look LOOKS[] = {
     { "plain", l_plain }, { "feed_tunnel", l_feed_tunnel }, { "feed_blend", l_feed_blend }, { "feed_diff", l_feed_diff },
     { "time_sweep", l_time_sweep }, { "time_radial", l_time_radial }, { "time_bright", l_time_bright },
@@ -95,6 +124,12 @@ static const Look LOOKS[] = {
     { "combo3", l_combo3 }, { "combo4", l_combo4 },
     { "pat2_bend", l_pat2_bend }, { "pat2_blend", l_pat2_blend }, { "pat2_cross", l_pat2_cross }, { "pat2_color", l_pat2_color },
     { "pat2_warp", l_pat2_warp }, { "key_pat2", l_key_pat2 },
+    { "wve", l_wve }, { "wve_turned", l_wve_turned }, { "wve_neg", l_wve_neg },
+    { "ink", l_ink }, { "ink_hue", l_ink_hue }, { "ink_edges", l_ink_edges },
+    { "mlt", l_mlt }, { "mlt_drops", l_mlt_drops }, { "mlt_dark", l_mlt_dark }, { "mlt_all", l_mlt_all },
+    { "wth_fresco", l_wth_fresco }, { "wth_rust", l_wth_rust }, { "wth_lichen", l_wth_lichen }, { "wth_frost", l_wth_frost }, { "wth_ash", l_wth_ash },
+    { "grw_coral", l_grw_coral }, { "grw_spots", l_grw_spots }, { "grw_maze", l_grw_maze }, { "grw_worms", l_grw_worms }, { "grw_holes", l_grw_holes },
+    { "new_mix1", l_new_mix1 }, { "new_mix2", l_new_mix2 }, { "new_mix3", l_new_mix3 }, { "new_mix4", l_new_mix4 }, { "new_all", l_new_all },
 };
 
 int main(int argc, char **argv)
@@ -151,11 +186,21 @@ int main(int argc, char **argv)
         for (int i = 0; i < n; i++) {
             engine_source_rgba(frames + (size_t)W * H * 4 * i);
             engine_step(pr, i / 30.f, 1 / 30.f, 1, 0);
-            if (i == n / 2 || i == n - 1) save(argv[3], LOOKS[L].name, i);
+            if (i == n / 2 || i == n - 1 || (getenv("SAVEALL") && i % 10 == 9)) save(argv[3], LOOKS[L].name, i);
         }
         glFinish();
         printf("%-12s %.1f ms a frame (software)\n", LOOKS[L].name, (clock() - c0) * 1000.0 / CLOCKS_PER_SEC / n);
+        /* the 0.12 effects must never leave the picture black */
+        const char *nm = LOOKS[L].name;
+        if (!strncmp(nm, "wve", 3) || !strncmp(nm, "ink", 3) || !strncmp(nm, "mlt", 3) || !strncmp(nm, "wth", 3) || !strncmp(nm, "grw", 3) || !strncmp(nm, "new_", 4)) {
+            uint8_t s[PROBE_N], o[PROBE_N];
+            long sum = 0;
+            engine_probe(s, o);
+            for (int i = 0; i < PROBE_N; i++) sum += o[i];
+            if (sum < 12 * PROBE_N) { fprintf(stderr, "%s is black (%ld)\n", nm, sum / PROBE_N); return 1; }
+        }
     }
+    if (argc > 4) return 0;   /* just the one look */
     /* the looks that come with RASTER must never be black */
     for (int L = 0; L < LOOK_FACTORY; L++) {
         Proc pr[PR_COUNT];

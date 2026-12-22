@@ -21,6 +21,11 @@ const ProcDef PROC_DEF[PR_COUNT] = {
         { "SHAPE", ROW_CHOICE, 6, { "SWEEP X", "SWEEP Y", "RADIAL", "BRIGHT", "DARK", "WAVES" } },
         { "BLEND", ROW_CHOICE, 2, { "SMOOTH", "STEPPED" } },
         WOBBLE_ROWS } },
+    { "WVE", "WEAVE", "SLIP", "THREADS", "TILT/SHIFT", 7, {
+        { "PATTERN", ROW_CHOICE, 4, { "PLAIN", "TWILL", "BASKET", "SATIN" } },
+        { "WEFT FROM", ROW_CHOICE, 5, { "PAST", "SAME", "TURNED", "MIRRORED", "NEGATIVE" } },
+        { "SHADING", ROW_CHOICE, 3, { "FLAT", "ROUND", "DEEP" } },
+        WOBBLE_ROWS } },
     { "PAT", "PATTERN", "SCALE", "EDGE", "TURN/PHASE", 11, {
         { "SHAPE", ROW_CHOICE, 7, { "WAVES", "RINGS", "SPIRAL", "CHECKER", "DOTS", "NOISE", "PLASMA" } },
         { "USE", ROW_CHOICE, 3, { "MIX IN", "BEND", "MATTE ONLY" } },
@@ -58,6 +63,26 @@ const ProcDef PROC_DEF[PR_COUNT] = {
         { "SIZE", ROW_CHOICE, 3, { "FINE", "MEDIUM", "CHUNKY" } },
         { "DITHER COLOR", ROW_CHOICE, 3, { "RGB", "MONO", "DUOTONE" } },
         WOBBLE_ROWS } },
+    { "INK", "INK", "FLOW", "FADE", "SWIRL/RISE", 7, {
+        { "INK FROM", ROW_CHOICE, 3, { "MOTION", "BRIGHT", "EDGES" } },
+        { "INK COLOR", ROW_CHOICE, 5, { "PICTURE", "FLOW HUE", "NEGATIVE", "WHITE", "AMBER" } },
+        { "BLEND", ROW_CHOICE, 4, { "OVER", "ADD", "SCREEN", "DIFFERENCE" } },
+        WOBBLE_ROWS } },
+    { "MLT", "MELT", "HEAT", "LENGTH", "TILT/SPEED", 7, {
+        { "DRIPS", ROW_CHOICE, 3, { "BRIGHT", "DARK", "ALL" } },
+        { "STREAKS", ROW_CHOICE, 3, { "SMOOTH", "STREAKY", "DROPLETS" } },
+        { "RE-FORM", ROW_CHOICE, 2, { "ON MOTION", "NEVER" } },
+        WOBBLE_ROWS } },
+    { "WTH", "WEATHER", "SPEED", "WIPE", "PATCHES", 7, {
+        { "MATERIAL", ROW_CHOICE, 5, { "FRESCO", "RUST", "LICHEN", "FROST", "ASH" } },
+        { "GRAIN", ROW_CHOICE, 3, { "FINE", "MEDIUM", "COARSE" } },
+        { "RECOVER", ROW_CHOICE, 2, { "QUICK", "SLOW" } },
+        WOBBLE_ROWS } },
+    { "GRW", "GROWTH", "SPEED", "PICTURE", "DRIFT", 7, {
+        { "FORM", ROW_CHOICE, 5, { "CORAL", "SPOTS", "MAZE", "WORMS", "HOLES" } },
+        { "SHOW", ROW_CHOICE, 4, { "REVEAL", "CARVED", "INLAY", "NEGATIVE" } },
+        { "SIZE", ROW_CHOICE, 2, { "FINE", "COARSE" } },
+        WOBBLE_ROWS } },
     { "FBK", "FEEDBACK", "ROTATE", "ZOOM", "DRIFT", 8, {
         { "MIX", ROW_CHOICE, 5, { "BLEND", "KEY LIGHT", "KEY DARK", "ADD", "DIFFERENCE" } },
         { "KEY LEVEL", ROW_LEVEL, 0, { 0 } },
@@ -92,6 +117,11 @@ void proc_default(int p, Proc *o)
     case PR_FEED:  o->x = .58f; o->y = .75f; o->amt = .9f; o->v[0] = 1; o->v[1] = .45f; o->v[2] = 2; o->v[3] = 3; o->on = 1; break;
     case PR_SCAN:  o->x = .35f; o->y = .4f;  o->v[1] = 1; o->v[2] = 1; break;
     case PR_COLOR: o->x = 0.f;  o->y = .5f;  break;
+    case PR_WEAVE: o->x = .25f; o->y = .35f; o->v[2] = 1; break;
+    case PR_INK:   o->x = .5f;  o->y = .65f; o->amt = .9f; o->v[1] = 1; o->v[2] = 2; break;   /* FLOW HUE, SCREEN */
+    case PR_MELT:  o->x = .5f;  o->y = .6f;  o->v[1] = 1; break;
+    case PR_WTH:   o->x = .45f; o->y = .5f;  break;
+    case PR_GROW:  o->x = .4f;  o->y = .5f;  break;
     }
 }
 
@@ -107,7 +137,10 @@ static float mir_zoom(float y) { return powf(2.f, (y - .5f) * 2.f); }
 static int   scan_lines(float y) { return 16 + (int)(y * 80.f); }
 static int   dither_levels(float x) { return 2 + (int)(x * 6.99f); }
 static int   dither_pixel(float y) { return 1 + (int)(y * 7.99f); }
-static float glt_rate(float y) { return 1.f + y * y * 29.f; }                                      /* new blocks a second */
+static float glt_rate(float y) { return 1.f + y * y * 29.f; }
+static float wth_secs(float x) { return 60.f * powf(1.f / 30.f, x); }                              /* 60 s .. 2 s to weather fully */
+static int   wve_threads(float y) { return 6 + (int)(y * y * 74.f); }
+static int   grow_steps(float x) { return 1 + (int)(x * 9.99f); }                                      /* new blocks a second */
 
 /* the middle is normal speed; left goes down to an eighth, right up to double */
 float clip_speed(const Proc *p)
@@ -143,6 +176,8 @@ void proc_xtext(int p, const Proc *pr, char *b, int n)
     case PR_GEO:   snprintf(b, n, "%+.0f deg", geo_rot(pr->x) * 57.2958f); break;
     case PR_MIR:   snprintf(b, n, "%.0f deg", pr->x * 180); break;
     case PR_COLOR: snprintf(b, n, "%.0f deg", pr->x * 360); break;
+    case PR_WTH:   snprintf(b, n, "%.0f s", wth_secs(pr->x)); break;
+    case PR_GROW:  snprintf(b, n, "%d steps", grow_steps(pr->x)); break;
     case PR_GLT:
         if ((int)pr->v[0] == 3) snprintf(b, n, "%d", dither_levels(pr->x));
         else snprintf(b, n, "%.0f%%", pr->x * 100);
@@ -159,6 +194,7 @@ void proc_ytext(int p, const Proc *pr, char *b, int n)
     case PR_GEO:   snprintf(b, n, "%.2fx", geo_zoom(pr->y)); break;
     case PR_MIR:   snprintf(b, n, "%.2fx", mir_zoom(pr->y)); break;
     case PR_SCAN:  snprintf(b, n, "%d", scan_lines(pr->y)); break;
+    case PR_WEAVE: snprintf(b, n, "%d", wve_threads(pr->y)); break;
     case PR_GLT:
         if ((int)pr->v[0] == 3) snprintf(b, n, "%d px", dither_pixel(pr->y));
         else if ((int)pr->v[0] == 1) snprintf(b, n, "%.0f/s", glt_rate(pr->y));
@@ -633,12 +669,284 @@ static const char *FS_SCAN =
     "  gl_FragColor = vec4(mix(c, clamp(max(back, l), 0.0, 1.0), u_amt), 1.0);\n"
     "}\n";
 
+/* ---------- 0.12: WEAVE, INK, MELT, WEATHER, GROWTH ---------- */
+
+/* WEAVE: the picture cut into threads. Warp threads (up and down) carry the picture, weft
+ * threads (across) carry another (the past, the same picture slid, turned, mirrored or
+ * negative), and they go over and under each other in a real weave pattern. Each thread
+ * can slip along its length, so the picture shreds and slides like loose fabric. */
+static const char *FS_WEAVE =
+    "uniform sampler2D u_in, u_atlas;\n"
+    "uniform vec2 u_grid, u_inset;\n"
+    "uniform float u_idx, u_n, u_pat, u_weft, u_shade, u_slip, u_tilt, u_shift, u_tm, u_amt;\n"
+    "vec3 past(vec2 uv){\n"
+    "  float col = mod(u_idx, u_grid.x), row = floor(u_idx / u_grid.x + 0.001);\n"
+    "  return texture2D(u_atlas, (vec2(col, row) + clamp(uv, u_inset, 1.0 - u_inset)) / u_grid).rgb;\n"
+    "}\n"
+    "vec3 weft(vec2 uv){\n"
+    "  if (u_weft < 0.5) return past(fract(uv));\n"
+    "  if (u_weft < 1.5) return texture2D(u_in, fract(uv)).rgb;\n"
+    "  if (u_weft < 2.5) { vec2 r = vec2(uv.y * 0.75 + 0.125, 1.0 - uv.x); return texture2D(u_in, fract(r)).rgb; }\n"
+    "  if (u_weft < 3.5) return texture2D(u_in, fract(vec2(1.0 - uv.x, uv.y))).rgb;\n"
+    "  return 1.0 - texture2D(u_in, fract(uv)).rgb;\n"
+    "}\n"
+    "void main(){\n"
+    "  vec3 c = texture2D(u_in, v_uv).rgb;\n"
+    "  vec2 q = (v_uv - 0.5) * vec2(1.333, 1.0);\n"
+    "  float ca = cos(u_tilt), sa = sin(u_tilt);\n"
+    "  q = mat2(ca, sa, -sa, ca) * q;\n"
+    "  vec2 p = q * u_n + u_shift;\n"
+    "  vec2 cell = floor(p), f = fract(p);\n"
+    "  float over;\n"
+    "  if (u_pat < 0.5) over = mod(cell.x + cell.y, 2.0);\n"
+    "  else if (u_pat < 1.5) over = step(mod(cell.x + cell.y, 4.0), 1.5);\n"
+    "  else if (u_pat < 2.5) over = mod(floor(cell.x * 0.5) + floor(cell.y * 0.5), 2.0);\n"
+    "  else over = step(mod(cell.x * 2.0 + cell.y, 5.0), 3.5);\n"
+    "  float hx = hash(vec2(cell.x, 3.7)), hy = hash(vec2(17.1, cell.y));\n"
+    "  float sx = ((hx - 0.5) * 0.6 + sin(u_tm + hx * 6.2832) * 0.08) * u_slip;\n"
+    "  float sy = ((hy - 0.5) * 0.6 + sin(u_tm * 0.8 + hy * 6.2832) * 0.08) * u_slip;\n"
+    "  vec3 wa = texture2D(u_in, fract(v_uv + vec2(0.0, sx))).rgb;\n"
+    "  vec3 we = weft(v_uv + vec2(sy, 0.0));\n"
+    "  float acrossW = f.x, acrossE = f.y;\n"
+    "  vec3 top = over > 0.5 ? wa : we, under = over > 0.5 ? we : wa;\n"
+    "  float across = over > 0.5 ? acrossW : acrossE, along = over > 0.5 ? acrossE : acrossW;\n"
+    "  float sh = 1.0, gap = 0.0;\n"
+    "  if (u_shade > 0.5) {\n"
+    "    float k = u_shade > 1.5 ? 0.75 : 0.45;\n"
+    "    sh = 1.0 - k + k * sin(across * 3.1416);\n"
+    "    sh *= 1.0 - (u_shade > 1.5 ? 0.45 : 0.25) * (1.0 - smoothstep(0.0, 0.22, along) * smoothstep(1.0, 0.78, along));\n"
+    "    gap = 1.0 - smoothstep(0.02, 0.09, across) * smoothstep(0.98, 0.91, across);\n"
+    "  }\n"
+    "  vec3 o = mix(top * sh, under * 0.35, gap);\n"
+    "  gl_FragColor = vec4(mix(c, clamp(o * (u_shade > 0.5 ? 1.12 : 1.0), 0.0, 1.0), u_amt), 1.0);\n"
+    "}\n";
+
+/* MELT: each frame, what was above (upstream, along DIRECTION) slides down a little and,
+ * where it is hot enough (bright, or dark), stays on top of the picture: drips of warm wax.
+ * LENGTH is how long a drip survives. Movement in the clip pulls the picture back into
+ * shape. STREAKY and DROPLETS give each column its own speed, so it runs in strands. */
+static const char *FS_MELT =
+    "uniform sampler2D u_in, u_prev, u_qa, u_qb;\n"
+    "uniform vec2 u_dir, u_px;\n"
+    "uniform float u_heat, u_len, u_mode, u_streak, u_reform, u_tm;\n"
+    "void main(){\n"
+    "  vec3 c = texture2D(u_in, v_uv).rgb;\n"
+    "  vec2 d = normalize(u_dir + 1e-6), side = vec2(-d.y, d.x) * u_px;\n"
+    "  float across = dot(v_uv * vec2(1.333, 1.0), vec2(-d.y, d.x)), along = dot(v_uv, d);\n"
+    "  float sp = 1.0;\n"
+    "  if (u_streak > 0.5) sp = 0.15 + 1.7 * smoothstep(0.25, 0.85, vnoise(vec2(across * 70.0, u_tm * 0.02)));\n"
+    "  if (u_streak > 1.5) sp *= 0.35 + 1.3 * step(0.55, vnoise(vec2(across * 140.0, along * 18.0 - u_tm * 0.9)));\n"
+    "  vec2 up = v_uv - u_dir * sp;\n"
+    "  vec3 m = texture2D(u_prev, up).rgb;\n"
+    "  m = mix(m, 0.5 * (texture2D(u_prev, up + side * 1.5).rgb + texture2D(u_prev, up - side * 1.5).rgb), 0.3);\n"
+    "  float mv = abs(luma(texture2D(u_qa, v_uv).rgb) - luma(texture2D(u_qb, v_uv).rgb));\n"
+    "  float keep = u_len * (u_reform > 0.5 ? 1.0 : 1.0 - smoothstep(0.025, 0.08, mv));\n"
+    "  float lm = luma(m);\n"
+    "  vec3 o;\n"
+    "  if (u_mode < 0.5) o = mix(c, max(c, m), keep * smoothstep(u_heat - 0.12, u_heat + 0.12, lm));\n"
+    "  else if (u_mode < 1.5) o = mix(c, min(c, m), keep * (1.0 - smoothstep(1.0 - u_heat - 0.12, 1.0 - u_heat + 0.12, lm)));\n"
+    "  else o = mix(c, m, keep * mix(0.55, 0.97, 1.0 - u_heat));\n"
+    "  gl_FragColor = vec4(o, 1.0);\n"
+    "}\n";
+
+/* WEATHER, part 1 (half size): how long each part of the clip has been still. Ages a
+ * little every frame (in random steps, so slow speeds still move in 8 bits), and movement
+ * in the clip wipes it back toward new. */
+static const char *FS_WAGE =
+    "uniform sampler2D u_age, u_qa, u_qb;\n"
+    "uniform vec2 u_qpx;\n"
+    "uniform float u_rate, u_sens, u_back, u_seed;\n"
+    "float mv(vec2 o){ return abs(luma(texture2D(u_qa, v_uv + o).rgb) - luma(texture2D(u_qb, v_uv + o).rgb)); }\n"
+    "void main(){\n"
+    "  float m = max(mv(vec2(0.0)), 0.5 * (mv(vec2(u_qpx.x, 0.0)) + mv(vec2(-u_qpx.x, 0.0)) + mv(vec2(0.0, u_qpx.y)) + mv(vec2(0.0, -u_qpx.y))) * 0.5);\n"
+    "  float a = texture2D(u_age, v_uv).r;\n"
+    "  float st = u_rate * 255.0;\n"
+    "  a += (floor(st) + step(hash(v_uv * 913.7 + u_seed), fract(st))) / 255.0;\n"
+    "  float moving = smoothstep(u_sens, u_sens * 2.5 + 0.01, m);\n"
+    "  a = max(a - moving * (a * u_back + 3.0 / 255.0), 0.0);\n"
+    "  gl_FragColor = vec4(clamp(a, 0.0, 1.0), 0.0, 0.0, 1.0);\n"
+    "}\n";
+
+/* WEATHER, part 2: the picture, weathered as much as each part's age. It fades and bleaches
+ * first (patchy, not all at once), then cracks and crumbles, then the MATERIAL grows over
+ * it, shaped by noise that the picture's own shading still shows through. */
+static const char *FS_WEATHER =
+    "uniform sampler2D u_in, u_age;\n"
+    "uniform vec2 u_off;\n"
+    "uniform float u_gs, u_amt, u_mat;\n"
+    "uniform vec3 u_paper, u_crack, u_crumb, u_g1, u_g2;\n"
+    "void main(){\n"
+    "  vec3 c = texture2D(u_in, v_uv).rgb;\n"
+    "  float a = texture2D(u_age, v_uv).r;\n"
+    "  vec2 q = (v_uv * vec2(1.333, 1.0) + u_off * 0.4) * u_gs;\n"
+    "  float n1 = vnoise(q * 3.0), n2 = vnoise(q * 11.0 + 7.0), fine = vnoise(q * 47.0 + 3.0);\n"
+    "  float st = clamp(a * 1.3 - (n1 * 0.7 + n2 * 0.3) * 0.3, 0.0, 1.0);\n"
+    "  float g = luma(c);\n"
+    "  vec3 faded = mix(mix(c, vec3(g), 0.55), u_paper * (0.45 + 0.75 * g), 0.3);\n"
+    "  vec3 o = mix(c, faded, smoothstep(0.0, 0.5, st));\n"
+    /* cracks: a network of thin lines that opens up as it ages */
+    "  float rid = abs(vnoise(q * 4.0 + 3.3) - 0.5) + abs(vnoise(q * 12.0) - 0.5) * 0.3;\n"
+    "  float crack = (1.0 - smoothstep(0.01, 0.045 + st * 0.03, rid)) * smoothstep(0.3, 0.6, st);\n"
+    "  o = mix(o, u_crack * (0.6 + 0.5 * g), crack * 0.9);\n"
+    /* crumbling: flakes of the surface come away, soft-edged */
+    "  float fl = vnoise(q * 19.0 - 2.0) * 0.75 + fine * 0.25;\n"
+    "  float crumb = smoothstep(0.02, 0.0, fl - smoothstep(0.45, 1.0, st) * (u_mat > 3.5 ? 0.4 : 0.26));\n"
+    "  o = mix(o, u_crumb * (0.85 + 0.3 * fine), crumb);\n"
+    /* the material grows over it, from noise, with a texture of its own */
+    "  float gf = vnoise(q * 2.2 + 11.0) * 0.65 + vnoise(q * 8.0 - 5.0) * 0.25 + fine * 0.1;\n"
+    "  float edge = st - 0.56 - gf * 1.0;\n"
+    "  float gm = smoothstep(0.0, 0.05, edge);\n"
+    "  float tx;\n"
+    "  if (u_mat < 0.5) tx = vnoise(q * 30.0);\n"                                                /* fresco: flaked plaster */
+    "  else if (u_mat < 1.5) tx = smoothstep(0.35, 0.75, vnoise(q * 26.0)) * 0.7 + fine * 0.3;\n"  /* rust: pitted */
+    "  else if (u_mat < 2.5) { tx = fract(gf * 7.0 - st * 2.0); tx = 0.4 + 0.6 * smoothstep(0.0, 0.25, tx) * smoothstep(1.0, 0.6, tx); }\n"   /* lichen: rings */
+    "  else if (u_mat < 3.5) { float f2 = abs(vnoise(q * 16.0 + 9.0) - 0.5) * 2.0; tx = 1.0 - smoothstep(0.0, 0.25, f2) * 0.6; gm = max(gm, (1.0 - smoothstep(0.0, 0.12, f2)) * smoothstep(0.45, 0.9, st)); }\n"   /* frost: feathers */
+    "  else tx = fine;\n"                                                                          /* ash */
+    "  vec3 gc = mix(u_g2, u_g1, tx) * (0.7 + 0.5 * g);\n"
+    "  gc *= 1.0 - 0.35 * smoothstep(0.05, 0.0, edge) * step(0.0, edge);\n"                        /* a darker rim where it grows */
+    "  o = mix(o, gc, gm * 0.92);\n"
+    "  gl_FragColor = vec4(mix(c, clamp(o, 0.0, 1.0), u_amt), 1.0);\n"
+    "}\n";
+
+/* INK, part 1 (one texel per 8x8 block): how the clip is moving, with momentum, so ink
+ * keeps gliding for a moment after the movement stops */
+static const char *FS_IVEL =
+    "uniform sampler2D u_vel, u_mv;\n"
+    "uniform vec2 u_tx;\n"
+    "vec2 V(vec2 uv){ return (texture2D(u_vel, uv).xy - 0.5) * 40.0; }\n"
+    "void main(){\n"
+    "  vec2 v0 = V(v_uv);\n"
+    "  vec2 uv = v_uv - v0 * u_tx * 0.12;\n"                     /* the motion carries itself along */
+    "  vec2 v = V(uv) * 0.6 + (V(uv + vec2(u_tx.x, 0.0)) + V(uv - vec2(u_tx.x, 0.0)) + V(uv + vec2(0.0, u_tx.y)) + V(uv - vec2(0.0, u_tx.y))) * 0.1;\n"
+    "  vec2 m = (texture2D(u_mv, v_uv).xy - 0.5) * 40.0;\n"
+    "  v *= 0.955;\n"
+    "  if (length(m) > 0.7) v = mix(v, m, 0.35);\n"
+    "  gl_FragColor = vec4(clamp(v / 40.0 + 0.5, 0.0, 1.0), 0.5, 1.0);\n"
+    "}\n";
+
+/* INK, part 2 (half size): the ink is carried along that motion (plus a gentle swirl and a
+ * rise or fall), fades slowly, and fresh ink is put down where things move (or the bright
+ * parts, or the edges) */
+static const char *FS_INK =
+    "uniform sampler2D u_ink, u_vel, u_in, u_qa, u_qb;\n"
+    "uniform vec2 u_px, u_rise;\n"
+    "uniform float u_flow, u_fade, u_from, u_col, u_swirl, u_tm;\n"
+    "vec2 curl(vec2 p){\n"
+    "  float e = 0.08;\n"
+    "  float n1 = vnoise(p + vec2(0.0, e)), n2 = vnoise(p - vec2(0.0, e)), n3 = vnoise(p + vec2(e, 0.0)), n4 = vnoise(p - vec2(e, 0.0));\n"
+    "  return vec2(n1 - n2, n4 - n3) / (2.0 * e);\n"
+    "}\n"
+    "void main(){\n"
+    "  vec2 v = (texture2D(u_vel, v_uv).xy - 0.5) * 40.0;\n"
+    "  vec2 q = v_uv * vec2(1.333, 1.0) * 4.0;\n"
+    "  vec2 sw = (curl(q + vec2(u_tm * 0.05, -u_tm * 0.03)) + curl(q * 2.3 - u_tm * 0.04) * 0.5) * u_swirl * 3.0;\n"
+    "  vec2 flow = v * u_flow + sw + u_rise * 1.6;\n"
+    "  vec2 up = v_uv - flow * u_px, e = u_px * 2.0;\n"
+    "  vec4 old = (texture2D(u_ink, up) * 0.6 + (texture2D(u_ink, up + vec2(e.x, 0.0)) + texture2D(u_ink, up - vec2(e.x, 0.0))\n"
+    "            + texture2D(u_ink, up + vec2(0.0, e.y)) + texture2D(u_ink, up - vec2(0.0, e.y))) * 0.1) * u_fade;\n"
+    "  vec3 c = texture2D(u_in, v_uv).rgb;\n"
+    "  float dep;\n"
+    "  if (u_from < 0.5) dep = smoothstep(0.03, 0.12, abs(luma(texture2D(u_qa, v_uv).rgb) - luma(texture2D(u_qb, v_uv).rgb)));\n"
+    "  else if (u_from < 1.5) dep = smoothstep(0.62, 0.9, luma(c)) * 0.14;\n"
+    "  else { float gx = luma(texture2D(u_in, v_uv + vec2(u_px.x * 2.0, 0.0)).rgb) - luma(texture2D(u_in, v_uv - vec2(u_px.x * 2.0, 0.0)).rgb);\n"
+    "         float gy = luma(texture2D(u_in, v_uv + vec2(0.0, u_px.y * 2.0)).rgb) - luma(texture2D(u_in, v_uv - vec2(0.0, u_px.y * 2.0)).rgb);\n"
+    "         dep = smoothstep(0.12, 0.35, length(vec2(gx, gy))) * 0.12; }\n"
+    "  vec3 col;\n"
+    "  if (u_col < 0.5) col = clamp(mix(vec3(luma(c)), c, 1.8) * 1.1, 0.0, 1.0);\n"
+    "  else if (u_col < 1.5) { float ang = atan(flow.y, flow.x + 1e-5); col = 0.55 + 0.45 * cos(ang + vec3(0.0, 2.094, 4.189) + u_tm * 0.1); col *= 0.4 + 0.8 * luma(c); }\n"
+    "  else if (u_col < 2.5) col = 1.0 - c;\n"
+    "  else if (u_col < 3.5) col = vec3(0.95);\n"
+    "  else col = vec3(1.0, 0.62, 0.2) * (0.5 + 0.7 * luma(c));\n"
+    "  dep *= 0.4;\n"
+    "  vec4 o = old;\n"
+    "  o.rgb = mix(o.rgb, col, dep / max(o.a + dep, 0.001));\n"
+    "  o.a = min(o.a + dep, 1.0);\n"
+    "  gl_FragColor = o;\n"
+    "}\n";
+
+/* INK, part 3: the ink over the picture */
+static const char *FS_INKOUT =
+    "uniform sampler2D u_in, u_ink;\n"
+    "uniform float u_blend, u_amt;\n"
+    "void main(){\n"
+    "  vec3 c = texture2D(u_in, v_uv).rgb;\n"
+    "  vec4 k = texture2D(u_ink, v_uv);\n"
+    "  float a = smoothstep(0.0, 0.6, k.a);\n"
+    "  vec3 o;\n"
+    "  if (u_blend < 0.5) o = mix(c, k.rgb, a);\n"
+    "  else if (u_blend < 1.5) o = c + k.rgb * a;\n"
+    "  else if (u_blend < 2.5) o = 1.0 - (1.0 - c) * (1.0 - k.rgb * a);\n"
+    "  else o = abs(c - k.rgb * a);\n"
+    "  gl_FragColor = vec4(mix(c, clamp(o, 0.0, 1.0), u_amt), 1.0);\n"
+    "}\n";
+
+/* GROWTH: a reaction-diffusion pattern (Gray-Scott), the way coral, zebra stripes and cells
+ * form. Two amounts per point, each kept to 16 bits in two color channels (8 bits isn't
+ * enough for it to live). The picture's light nudges the feed and kill rates, so different
+ * parts of the picture grow different forms, and bright parts plant new seeds. */
+static const char *GROW_PACK =
+    "vec2 dec(vec4 t){ return vec2(t.r + t.g / 255.0, t.b + t.a / 255.0); }\n"
+    "vec4 enc(vec2 v){ v = clamp(v, 0.0, 0.998); vec2 hi = floor(v * 255.0) / 255.0; vec2 lo = (v - hi) * 255.0; return vec4(hi.x, lo.x, hi.y, lo.y); }\n";
+static const char *FS_GROW =
+    "uniform sampler2D u_s, u_in;\n"
+    "uniform vec2 u_tx, u_drift;\n"
+    "uniform float u_f, u_k, u_steer, u_seed;\n"
+    "vec2 S(vec2 o){ return dec(texture2D(u_s, v_uv - u_drift + o * u_tx)); }\n"
+    "void main(){\n"
+    "  vec2 c = S(vec2(0.0));\n"
+    "  vec2 lap = 0.2 * (S(vec2(1.0, 0.0)) + S(vec2(-1.0, 0.0)) + S(vec2(0.0, 1.0)) + S(vec2(0.0, -1.0)))\n"
+    "           + 0.05 * (S(vec2(1.0, 1.0)) + S(vec2(-1.0, 1.0)) + S(vec2(1.0, -1.0)) + S(vec2(-1.0, -1.0))) - c;\n"
+    "  float l = luma(texture2D(u_in, v_uv).rgb);\n"
+    "  float f = u_f + (l - 0.5) * u_steer * 0.014, k = u_k + (0.5 - l) * u_steer * 0.003;\n"
+    "  float r = c.x * c.y * c.y;\n"
+    "  vec2 n = c + vec2(lap.x - r + f * (1.0 - c.x), 0.5 * lap.y + r - (k + f) * c.y);\n"
+    "  if (hash(floor(v_uv / u_tx / 3.0) + u_seed) > 0.99985 - u_steer * smoothstep(0.65, 0.95, l) * 0.0008) n = vec2(0.5, 0.5);\n"
+    "  gl_FragColor = enc(n);\n"
+    "}\n";
+static const char *FS_GROWINIT =
+    "uniform sampler2D u_in;\n"
+    "uniform vec2 u_tx;\n"
+    "uniform float u_seed;\n"
+    "void main(){\n"
+    "  vec2 p = v_uv / u_tx / 7.0, cell = floor(p), f = fract(p) - 0.5;\n"
+    "  float l = luma(texture2D(u_in, (cell + 0.5) * 7.0 * u_tx).rgb);\n"
+    "  float s = step(0.955 - smoothstep(0.5, 0.95, l) * 0.08, hash(cell + u_seed)) * step(length(f), 0.36);\n"
+    "  gl_FragColor = enc(mix(vec2(1.0, 0.0), vec2(0.5, 0.5), s));\n"
+    "}\n";
+static const char *FS_GROWOUT =
+    "uniform sampler2D u_in, u_s;\n"
+    "uniform vec2 u_tx, u_ts;\n"
+    "uniform float u_show, u_amt;\n"
+    "float V(vec2 uv){\n"
+    "  vec2 p = uv * u_ts - 0.5, i = floor(p), f = fract(p);\n"
+    "  vec2 b = (i + 0.5) / u_ts;\n"
+    "  float a = dec(texture2D(u_s, b)).y, b1 = dec(texture2D(u_s, b + vec2(u_tx.x, 0.0))).y;\n"
+    "  float c = dec(texture2D(u_s, b + vec2(0.0, u_tx.y))).y, d = dec(texture2D(u_s, b + u_tx)).y;\n"
+    "  return mix(mix(a, b1, f.x), mix(c, d, f.x), f.y);\n"
+    "}\n"
+    "void main(){\n"
+    "  vec3 c = texture2D(u_in, v_uv).rgb;\n"
+    "  float v = V(v_uv);\n"
+    "  float m = smoothstep(0.17, 0.27, v);\n"
+    "  vec3 o;\n"
+    "  if (u_show < 0.5) o = c * (0.08 + 0.92 * m) + vec3(0.02, 0.025, 0.03) * (1.0 - m);\n"
+    "  else if (u_show < 1.5) {\n"
+    "    float gx = V(v_uv + vec2(u_tx.x, 0.0)) - V(v_uv - vec2(u_tx.x, 0.0));\n"
+    "    float gy = V(v_uv + vec2(0.0, u_tx.y)) - V(v_uv - vec2(0.0, u_tx.y));\n"
+    "    float sh = clamp((gx - gy) * 5.0, -1.0, 1.0);\n"
+    "    o = c * (0.72 + 0.35 * m) + vec3(sh * 0.32);\n"
+    "  } else if (u_show < 2.5) o = mix(c * 0.3, clamp(hue(c, 3.1416) * 1.15 + 0.08, 0.0, 1.0), m);\n"
+    "  else o = c * (1.0 - m) + vec3(0.015) * m;\n"
+    "  gl_FragColor = vec4(mix(c, clamp(o, 0.0, 1.0), u_amt), 1.0);\n"
+    "}\n";
+
 /* ---------- GL plumbing ---------- */
 
 typedef struct { GLuint tex, fbo; int w, h; } Target;
 
 enum { P_COPY, P_PATTERN, P_TIME, P_BEND, P_FEED, P_COLOR, P_LIMIT,
-       P_MIX, P_TILE, P_PAT, P_PATUSE, P_GEO, P_MIR, P_KEY, P_SORT, P_BLOCK, P_MOTION, P_MOSH, P_DITHER, P_SCAN, P_LIFT, P_N };
+       P_MIX, P_TILE, P_PAT, P_PATUSE, P_GEO, P_MIR, P_KEY, P_SORT, P_BLOCK, P_MOTION, P_MOSH, P_DITHER, P_SCAN, P_LIFT,
+       P_WEAVE, P_MELT, P_WAGE, P_WEATHER, P_IVEL, P_INK, P_INKOUT, P_GROW, P_GROWINIT, P_GROWOUT, P_N };
 static GLuint prog[P_N];
 static GLuint quad;
 static Target src, atlas, work[2], fbout[2], lim[2];
@@ -646,6 +954,11 @@ static Target probe;
 static float src_luma = .5f, luma_fast = .5f, luma_slow = .5f, kick;   /* how the picture's brightness moves */
 static Target pat, bsrc, gbuf[2], gprev, motion[2], small[2];     /* PATTERN, clip B, GLITCH's memory */
 static Target bhalf;                  /* KEY's B LOOP: clip B at half size, made full size smoothly by the chip */
+/* 0.12: the clip at quarter size (this frame and the last, to see what moves), and the
+ * memories of INK, MELT, WEATHER and GROWTH */
+static Target sq[2], imv[2], ivel[2], ink[2], mlt[2], wage[2], gsf[2], gsc[2];
+static int sq_cur, sq_ok, iv_cur, ik_cur, ml_cur, wa_cur, gs_cur, gs_size = -1, was_on[PR_COUNT];
+static float wve_tm, ink_tm, mlt_tm;
 static int b_is_half, bhalf_ok;
 static int W, H, tile_w, tile_h, cols, rows, cap, head = -1, count;
 static int small_cur;
@@ -753,10 +1066,15 @@ int engine_init(int w, int h, int max_history)
     W = w; H = h;
     const char *fs[P_N] = { FS_COPY, FS_PATTERN, FS_TIME, FS_BEND, FS_FEED, FS_COLOR, FS_LIMIT,
                             FS_MIX, FS_TILE, FS_PAT, FS_PATUSE, FS_GEO, FS_MIR, FS_KEY, FS_SORT, FS_BLOCK,
-                            FS_MOTION, FS_MOSH, FS_DITHER, FS_SCAN, FS_LIFT };
+                            FS_MOTION, FS_MOSH, FS_DITHER, FS_SCAN, FS_LIFT,
+                            FS_WEAVE, FS_MELT, FS_WAGE, FS_WEATHER, FS_IVEL, FS_INK, FS_INKOUT, NULL, NULL, NULL };
+    static char grow_src[3][4096];
+    const char *gfs[3] = { FS_GROW, FS_GROWINIT, FS_GROWOUT };
+    for (int i = 0; i < 3; i++) { snprintf(grow_src[i], sizeof(grow_src[i]), "%s%s", GROW_PACK, gfs[i]); fs[P_GROW + i] = grow_src[i]; }
     static const char *names[P_N] = { "copy", "pattern", "time", "bend", "feed", "color", "limit",
                                       "mix", "tile", "pat", "patuse", "geo", "mir", "key", "sort", "block",
-                                      "motion", "mosh", "dither", "scan", "lift" };
+                                      "motion", "mosh", "dither", "scan", "lift",
+                                      "weave", "melt", "wage", "weather", "ivel", "ink", "inkout", "grow", "growinit", "growout" };
     for (int i = 0; i < P_N; i++)
         if (!(prog[i] = program(fs[i]))) {
             char e2[512];
@@ -784,6 +1102,17 @@ int engine_init(int w, int h, int max_history)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     }
     if (!target(&probe, 16, 24)) return 0;
+    for (int i = 0; i < 2; i++) {
+        if (!target(&sq[i], W / 4, H / 4) || !target(&imv[i], (W + 7) / 8, (H + 7) / 8) || !target(&ivel[i], (W + 7) / 8, (H + 7) / 8)
+            || !target(&ink[i], W / 2, H / 2) || !target(&mlt[i], W, H) || !target(&wage[i], W / 2, H / 2)
+            || !target(&gsf[i], W / 2, H / 2) || !target(&gsc[i], W / 4, H / 4)) return 0;
+        Target *nearest[3] = { &imv[i], &gsf[i], &gsc[i] };
+        for (int k = 0; k < 3; k++) {
+            glBindTexture(GL_TEXTURE_2D, nearest[k]->tex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        }
+    }
     /* pixel sort compares exact neighbors */
     for (int i = 0; i < 2; i++) {
         glBindTexture(GL_TEXTURE_2D, gbuf[i].tex);
@@ -853,14 +1182,20 @@ void engine_source_pattern(float t)
 
 void engine_clear_feedback(void)
 {
-    Target *t[] = { &fbout[0], &fbout[1], &gbuf[0], &gbuf[1] };
-    for (int i = 0; i < 4; i++) {
+    Target *t[] = { &fbout[0], &fbout[1], &gbuf[0], &gbuf[1], &ink[0], &ink[1], &wage[0], &wage[1] };
+    for (int i = 0; i < 8; i++) {
         glBindFramebuffer(GL_FRAMEBUFFER, t[i]->fbo);
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT);
     }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     g_last_mode = -1;
+    sq_ok = 0; gs_size = -1;
+    memset(was_on, 0, sizeof(was_on));
+    /* (INK's motion memory: still) */
+    for (int i = 0; i < 2; i++) { glBindFramebuffer(GL_FRAMEBUFFER, ivel[i].fbo); glClearColor(.5f, .5f, .5f, 1); glClear(GL_COLOR_BUFFER_BIT); }
+    glClearColor(0, 0, 0, 1);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 /* wobble: something moves a process's settings by itself: its own clock, a clock pushed
@@ -874,7 +1209,9 @@ static float wobble(int p, const Proc *pr, float dt, float before)
     if (from == 2) return clampf(kick * gain[rate], -1, 1);
     float old = lfo_ph[p];
     lfo_ph[p] = fmodf(lfo_ph[p] + hz[rate] * dt, 1.f);
-    if (lfo_ph[p] < old) { lfo_noise[p][0] = lfo_noise[p][1]; lfo_noise[p][1] = (float)((p * 7919 + (int)(old * 1e5f)) % 1000) / 500.f - 1.f; }
+    /* (each process keeps the number it had before 0.12 for this, so older looks wobble the same) */
+    static const int id[PR_COUNT] = { 0, 1, 11, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 8, 9, 10 };
+    if (lfo_ph[p] < old) { lfo_noise[p][0] = lfo_noise[p][1]; lfo_noise[p][1] = (float)((id[p] * 7919 + (int)(old * 1e5f)) % 1000) / 500.f - 1.f; }
     float ph = lfo_ph[p];
     if (from == 1 && shape != 3) { ph += before * .5f; ph -= floorf(ph); }
     switch (shape) {
@@ -934,6 +1271,17 @@ void engine_step(const Proc set[PR_COUNT], float t, float dt, int flash_limit, i
     int wi = 0;
 #define NEXT() do { in = work[wi].tex; wi ^= 1; } while (0)
 
+    /* INK, MELT and WEATHER watch what moves in the clip itself: a quarter-size copy of
+     * this frame and the last */
+    int fresh[PR_COUNT];
+    for (int p = 0; p < PR_COUNT; p++) { fresh[p] = pr[p].on && !was_on[p]; was_on[p] = pr[p].on; }
+    int watch = pr[PR_INK].on || pr[PR_MELT].on || pr[PR_WTH].on;
+    if (watch) {
+        sq_cur ^= 1;
+        copy_to(&sq[sq_cur], src.tex);
+        if (!sq_ok) { copy_to(&sq[sq_cur ^ 1], src.tex); sq_ok = 1; }
+    } else sq_ok = 0;
+
     if (pr[PR_TIME].on) {
         const Proc *p = &pr[PR_TIME];
         use(P_TIME);
@@ -952,6 +1300,29 @@ void engine_step(const Proc set[PR_COUNT], float t, float dt, int flash_limit, i
         glUniform1f(U("u_shape"), p->v[0]);
         glUniform1f(U("u_smooth"), p->v[1] < .5f ? 1.f : 0.f);
         draw_to(&work[wi], 0, 0, W, H, 0);
+        NEXT();
+    }
+
+    if (pr[PR_WEAVE].on) {
+        const Proc *p = &pr[PR_WEAVE];
+        int back = count - 1 < 24 ? count - 1 : 24;          /* the weft's past: about 0.8 s ago */
+        wve_tm += dt * (.4f + wx[PR_WEAVE] * 1.2f);
+        use(P_WEAVE);
+        tex(0, "u_in", in);
+        tex(1, "u_atlas", atlas.tex);
+        glUniform2f(U("u_grid"), (float)cols, (float)rows);
+        glUniform2f(U("u_inset"), .5f / tile_w, .5f / tile_h);
+        glUniform1f(U("u_idx"), (float)(((head - back) % cap + cap) % cap));
+        glUniform1f(U("u_n"), (float)wve_threads(p->y));
+        glUniform1f(U("u_pat"), p->v[0]);
+        glUniform1f(U("u_weft"), p->v[1]);
+        glUniform1f(U("u_shade"), p->v[2]);
+        glUniform1f(U("u_slip"), wx[PR_WEAVE] * wx[PR_WEAVE]);
+        glUniform1f(U("u_tilt"), p->px * .785f);
+        glUniform1f(U("u_shift"), p->py * 3.f);
+        glUniform1f(U("u_tm"), wve_tm);
+        glUniform1f(U("u_amt"), p->amt);
+        draw_full(&work[wi]);
         NEXT();
     }
 
@@ -1181,6 +1552,172 @@ void engine_step(const Proc set[PR_COUNT], float t, float dt, int flash_limit, i
         } else if (gout == work[wi].tex) wi ^= 1;
         in = gout;
     } else g_last_mode = -1;
+
+    if (pr[PR_INK].on) {
+        const Proc *p = &pr[PR_INK];
+        static const float row[5] = { 0, -1, 1, -2, 2 };
+        if (fresh[PR_INK]) for (int i = 0; i < 2; i++) {
+            glBindFramebuffer(GL_FRAMEBUFFER, ink[i].fbo); glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT);
+            glBindFramebuffer(GL_FRAMEBUFFER, ivel[i].fbo); glClearColor(.5f, .5f, .5f, 1); glClear(GL_COLOR_BUFFER_BIT);
+            glClearColor(0, 0, 0, 1);
+        }
+        ink_tm += dt;
+        /* which way the clip moves: the same light search as the mosh smear, on the clip itself */
+        glBindFramebuffer(GL_FRAMEBUFFER, imv[0].fbo);
+        glClearColor(.5f, .5f, 1, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glClearColor(0, 0, 0, 1);
+        int mv = 0;
+        for (int k = 0; k < 5; k++) {
+            use(P_MOTION);
+            tex(0, "u_cur", sq[sq_cur].tex);
+            tex(1, "u_prev", sq[sq_cur ^ 1].tex);
+            tex(2, "u_best", imv[mv].tex);
+            glUniform2f(U("u_px"), 1.f / W, 1.f / H);
+            glUniform1f(U("u_stepd"), 4.f);
+            glUniform1f(U("u_row"), row[k]);
+            mv ^= 1;
+            draw_full(&imv[mv]);
+        }
+        use(P_IVEL);
+        tex(0, "u_vel", ivel[iv_cur].tex);
+        tex(1, "u_mv", imv[mv].tex);
+        glUniform2f(U("u_tx"), 1.f / ivel[0].w, 1.f / ivel[0].h);
+        iv_cur ^= 1;
+        draw_full(&ivel[iv_cur]);
+        use(P_INK);
+        tex(0, "u_ink", ink[ik_cur].tex);
+        tex(1, "u_vel", ivel[iv_cur].tex);
+        tex(2, "u_in", in);
+        tex(3, "u_qa", sq[sq_cur].tex);
+        tex(4, "u_qb", sq[sq_cur ^ 1].tex);
+        glUniform2f(U("u_px"), 1.f / W, 1.f / H);
+        glUniform2f(U("u_rise"), 0, -p->py);
+        glUniform1f(U("u_flow"), .3f + wx[PR_INK] * 2.4f);
+        glUniform1f(U("u_fade"), .9f + .096f * sqrtf(p->y));
+        glUniform1f(U("u_from"), p->v[0]);
+        glUniform1f(U("u_col"), p->v[1]);
+        glUniform1f(U("u_swirl"), .5f + p->px * .9f);
+        glUniform1f(U("u_tm"), ink_tm);
+        ik_cur ^= 1;
+        draw_full(&ink[ik_cur]);
+        use(P_INKOUT);
+        tex(0, "u_in", in);
+        tex(1, "u_ink", ink[ik_cur].tex);
+        glUniform1f(U("u_blend"), p->v[2]);
+        glUniform1f(U("u_amt"), p->amt);
+        draw_full(&work[wi]);
+        NEXT();
+    }
+
+    if (pr[PR_MELT].on) {
+        const Proc *p = &pr[PR_MELT];
+        if (fresh[PR_MELT]) { copy_to(&mlt[0], in); copy_to(&mlt[1], in); }
+        mlt_tm += dt * 30.f;
+        float a = p->px * 3.1416f, sp = 1.6f * powf(2.f, p->py * 1.3f);
+        use(P_MELT);
+        tex(0, "u_in", in);
+        tex(1, "u_prev", mlt[ml_cur].tex);
+        tex(2, "u_qa", sq[sq_cur].tex);
+        tex(3, "u_qb", sq[sq_cur ^ 1].tex);
+        glUniform2f(U("u_dir"), sinf(a) * sp / W, cosf(a) * sp / H);
+        glUniform2f(U("u_px"), 1.f / W, 1.f / H);
+        glUniform1f(U("u_heat"), .9f - wx[PR_MELT] * .72f);
+        glUniform1f(U("u_len"), .85f + .14f * p->y);
+        glUniform1f(U("u_mode"), p->v[0]);
+        glUniform1f(U("u_streak"), p->v[1]);
+        glUniform1f(U("u_reform"), p->v[2]);
+        glUniform1f(U("u_tm"), mlt_tm);
+        ml_cur ^= 1;
+        draw_full(&mlt[ml_cur]);
+        use(P_MIX);
+        tex(0, "u_a", in);
+        tex(1, "u_b", mlt[ml_cur].tex);
+        glUniform1f(U("u_k"), p->amt);
+        draw_full(&work[wi]);
+        NEXT();
+    }
+
+    if (pr[PR_WTH].on) {
+        const Proc *p = &pr[PR_WTH];
+        static const float gs[3] = { 2.2f, 1.2f, .6f };
+        static const float mat[5][15] = {
+            /* paper              crack               crumb               growth 1            growth 2 */
+            { .93f, .86f, .72f,  .22f, .15f, .1f,   .97f, .95f, .9f,    .72f, .5f, .32f,    .55f, .62f, .6f },    /* fresco */
+            { .78f, .58f, .42f,  .16f, .07f, .03f,  .45f, .2f, .07f,    .66f, .3f, .08f,    .36f, .16f, .06f },   /* rust */
+            { .7f, .74f, .7f,    .18f, .2f, .16f,   .82f, .84f, .76f,   .55f, .66f, .34f,   .78f, .8f, .45f },    /* lichen */
+            { .78f, .88f, .98f,  .95f, .98f, 1.f,   .9f, .95f, 1.f,     .86f, .93f, 1.f,    .55f, .7f, .9f },     /* frost */
+            { .6f, .59f, .57f,   .06f, .06f, .06f,  .2f, .19f, .18f,    .8f, .78f, .75f,    .42f, .41f, .4f },    /* ash */
+        };
+        if (fresh[PR_WTH]) for (int i = 0; i < 2; i++) { glBindFramebuffer(GL_FRAMEBUFFER, wage[i].fbo); glClear(GL_COLOR_BUFFER_BIT); }
+        static const float back[2] = { .35f, .05f };
+        use(P_WAGE);
+        tex(0, "u_age", wage[wa_cur].tex);
+        tex(1, "u_qa", sq[sq_cur].tex);
+        tex(2, "u_qb", sq[sq_cur ^ 1].tex);
+        glUniform2f(U("u_qpx"), 4.f / W, 4.f / H);
+        glUniform1f(U("u_rate"), dt / wth_secs(wx[PR_WTH]));
+        glUniform1f(U("u_sens"), .09f - p->y * .075f);
+        glUniform1f(U("u_back"), back[(int)p->v[2] & 1]);
+        glUniform1f(U("u_seed"), (float)(frame_no % 997) * .37f);
+        wa_cur ^= 1;
+        draw_full(&wage[wa_cur]);
+        const float *m = mat[(int)p->v[0] % 5];
+        use(P_WEATHER);
+        tex(0, "u_in", in);
+        tex(1, "u_age", wage[wa_cur].tex);
+        glUniform2f(U("u_off"), p->px, -p->py);
+        glUniform1f(U("u_gs"), gs[(int)p->v[1] % 3]);
+        glUniform1f(U("u_mat"), (float)((int)p->v[0] % 5));
+        glUniform1f(U("u_amt"), p->amt);
+        glUniform3f(U("u_paper"), m[0], m[1], m[2]);
+        glUniform3f(U("u_crack"), m[3], m[4], m[5]);
+        glUniform3f(U("u_crumb"), m[6], m[7], m[8]);
+        glUniform3f(U("u_g1"), m[9], m[10], m[11]);
+        glUniform3f(U("u_g2"), m[12], m[13], m[14]);
+        draw_full(&work[wi]);
+        NEXT();
+    }
+
+    if (pr[PR_GROW].on) {
+        const Proc *p = &pr[PR_GROW];
+        static const float fk[5][2] = { { .0545f, .062f }, { .0367f, .0649f }, { .029f, .057f }, { .078f, .061f }, { .039f, .058f } };
+        int size = (int)p->v[2] & 1;
+        Target *g = size ? gsc : gsf;
+        float tw = (float)g[0].w, th = (float)g[0].h;
+        if (fresh[PR_GROW] || size != gs_size) {
+            use(P_GROWINIT);
+            tex(0, "u_in", in);
+            glUniform2f(U("u_tx"), 1.f / tw, 1.f / th);
+            glUniform1f(U("u_seed"), (float)(frame_no % 991));
+            draw_full(&g[0]); draw_full(&g[1]);
+            gs_size = size;
+        }
+        const float *f = fk[(int)p->v[0] % 5];
+        int n = grow_steps(wx[PR_GROW]);
+        for (int k = 0; k < n; k++) {
+            use(P_GROW);
+            tex(0, "u_s", g[gs_cur].tex);
+            tex(1, "u_in", in);
+            glUniform2f(U("u_tx"), 1.f / tw, 1.f / th);
+            glUniform2f(U("u_drift"), p->px * .12f / tw, -p->py * .12f / th);
+            glUniform1f(U("u_f"), f[0]);
+            glUniform1f(U("u_k"), f[1]);
+            glUniform1f(U("u_steer"), p->y);
+            glUniform1f(U("u_seed"), (float)((frame_no * 13 + k) % 1009));
+            gs_cur ^= 1;
+            draw_full(&g[gs_cur]);
+        }
+        use(P_GROWOUT);
+        tex(0, "u_in", in);
+        tex(1, "u_s", g[gs_cur].tex);
+        glUniform2f(U("u_tx"), 1.f / tw, 1.f / th);
+        glUniform2f(U("u_ts"), tw, th);
+        glUniform1f(U("u_show"), p->v[1]);
+        glUniform1f(U("u_amt"), p->amt);
+        draw_full(&work[wi]);
+        NEXT();
+    }
 
     GLuint out = in;
     if (pr[PR_FEED].on) {

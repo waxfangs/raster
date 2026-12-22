@@ -1,4 +1,4 @@
-RASTER 0.11 - a video processor for the TrimUI Brick Pro (unit 1)
+RASTER 0.12 - a video processor for the TrimUI Brick Pro (unit 1)
 
 INSTALLING: merge the Apps folder onto the SD card. If your computer or iPad asks to
 "Replace" the Apps folder, don't: that would delete your other apps and clips. Open
@@ -10,6 +10,7 @@ Put videos in Apps/RASTER/clips, then open Raster from Apps. 720p or 1080p at 30
 The picture runs through these processes, left to right:
   CLP  CLIP      how the clip plays: forward, reverse or bounce, an eighth to double speed
   TIM  TIME      each part of the picture comes from a different moment (slit-scan)
+  WVE  WEAVE     the picture cut into threads, woven over and under another picture
   PAT  PATTERN   waves, rings, spiral, checker, dots, noise, plasma: mixed in, bending
                  the picture, or a matte for KEY. A second layer can push it around
   GEO  GEO       turn, zoom, pan, tile, pixelate, spin
@@ -18,6 +19,10 @@ The picture runs through these processes, left to right:
   KEY  KEY       clip B (chosen in CLIPS, or the next one), an echo, or the pattern, keyed in;
                  blend modes; HOLD B freezes B's frame. B FROM: B LOOP / B BOUNCE (see below)
   GLT  GLITCH    pixel sort, block shift, mosh smear, dither
+  INK  INK       movement in the clip drags glowing ink, which keeps swirling and fading
+  MLT  MELT      bright (or dark) parts drip and sag like warm wax; movement re-forms them
+  WTH  WEATHER   whatever stays still slowly weathers: fades, cracks, crumbles, grows over
+  GRW  GROWTH    a living pattern (coral, spots, maze...) grows over the picture
   FBK  FEEDBACK  the last frame, turned and zoomed, keyed or mixed back in
   SCN  SCAN      Rutt-Etra scan lines pushed by brightness: across, down, grid or rings
   COL  COLOR     hue, palette, posterize, solarize, RGB split
@@ -95,6 +100,47 @@ LOOP: press SELECT + A and move the sticks and triggers (up to 20 seconds; LEARN
 
 SNAPSHOT: click the right stick, any time, even while recording. 640x480 PNG, none of
   the screen text. If the click does nothing, see raw_r3 in controls.cfg.
+
+THE FIVE NEWEST (0.12). Each is off until you turn it on, and costs nothing while off.
+
+WEAVE: the picture becomes fabric. Threads running up and down carry the picture, threads
+  running across carry another, and they go over and under each other.
+  Right stick: SLIP (threads slide loose along their length), THREADS (how many).
+  Left stick: tilt the weave, shift it.  Settings: PATTERN (plain, twill, basket, satin),
+  WEFT FROM (PAST: the clip a moment ago, SAME, TURNED on its side, MIRRORED, NEGATIVE),
+  SHADING (flat, round, deep).
+
+INK: wherever something moves in the clip, ink is put down, and the movement carries it
+  on: it swirls, drifts and slowly fades, like ink in water or smoke.
+  Right stick: FLOW (how far movement carries it), FADE (how long it lasts).
+  Left stick: left/right SWIRL less or more, up/down makes the ink RISE or sink.
+  Settings: INK FROM (MOTION, BRIGHT parts, EDGES), INK COLOR (PICTURE, FLOW HUE: colors by
+  the way it flows, NEGATIVE, WHITE, AMBER), BLEND.  Best with clips that have movement.
+
+MELT: bright parts drip down like warm wax (or DARK parts, or ALL of it sags), and
+  anything that moves in the clip pulls the picture back into shape.
+  Right stick: HEAT (how much melts), LENGTH (how long the drips get).
+  Left stick: left/right tilts which way it runs, up/down slower or faster.
+  Settings: DRIPS, STREAKS (smooth, streaky, droplets), RE-FORM (on motion, never).
+
+WEATHER: the longer a part of the picture stays still, the older it gets: it fades and
+  bleaches, cracks open, crumbles, and then the MATERIAL grows over it. Movement wipes it
+  fresh again, so a hand moving through a weathered picture leaves a clean trail.
+  Right stick: SPEED (from a minute to 2 seconds to weather fully), WIPE (how easily
+  movement wipes it clean).  Left stick: moves the patches.  Settings: MATERIAL (FRESCO,
+  RUST, LICHEN, FROST, ASH), GRAIN, RECOVER (quick or slow).  Freeze the clip (X), or point
+  the camera at something still, and watch it age.
+
+GROWTH: a pattern that grows by itself, the way coral, zebra stripes and cells form, fed
+  by the picture's light (bright parts grow differently and plant new seeds).
+  Right stick: SPEED (steps a frame), PICTURE (how much the picture steers it).
+  Left stick: the pattern drifts.  Settings: FORM (CORAL, SPOTS, MAZE, WORMS, HOLES),
+  SHOW (REVEAL: the picture only inside the pattern, CARVED: pressed into the picture,
+  INLAY: the pattern in the picture's opposite colors, NEGATIVE), SIZE (fine, coarse).
+  Turning it off and on again starts a new one.
+
+SURPRISE uses these too, never more than one of the heavy ones (GROWTH, INK, pixel sort,
+mosh smear) at once.
 
 PATTERN'S SECOND LAYER (in PATTERN's settings): a second shape, a little bigger, turning
   and drifting the other way to the first, so the two keep pushing each other.

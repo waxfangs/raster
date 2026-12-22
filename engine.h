@@ -5,12 +5,17 @@
  *        v
  *   CLIP     how the clip plays: speed, reverse, bounce (done by main.c and video.c)
  *   TIME     each part of the picture comes from a different moment
+ *   WEAVE    the picture cut into threads, woven over and under another picture
  *   PATTERN  waves, shapes or noise: mixed in, bending the picture, or a matte for KEY
  *   GEO      zoom, turn, pan, tile, pixelate
  *   MIRROR   mirror halves, quarters, or a kaleidoscope
  *   BEND     the picture warps itself (by its own edges, brightness or color) or by waves/noise
  *   KEY      clip B (or an echo, or the pattern) keyed in, with blend modes and a frame hold
  *   GLITCH   pixel sort, block shift, mosh smear, dither
+ *   INK      movement in the clip drags ink across the picture, and the ink keeps flowing
+ *   MELT     bright (or dark) parts drip and sag like warm wax; movement re-forms them
+ *   WEATHER  parts that stay still slowly weather: fade, crack, crumble, grow over
+ *   GROWTH   a living pattern (reaction-diffusion) grows over the picture, fed by its light
  *   FEED     the last output, moved and turned, is mixed or keyed back in
  *   SCAN     Rutt-Etra scan lines, pushed by brightness
  *   COLOR    hue, palette, posterize, solarize, channel split
@@ -24,7 +29,8 @@
 #include "glmini.h"
 
 /* in chain order: the screen shows them in this order too */
-enum { PR_CLIP, PR_TIME, PR_PAT, PR_GEO, PR_MIR, PR_BEND, PR_KEY, PR_GLT, PR_FEED, PR_SCAN, PR_COLOR, PR_COUNT };
+enum { PR_CLIP, PR_TIME, PR_WEAVE, PR_PAT, PR_GEO, PR_MIR, PR_BEND, PR_KEY, PR_GLT, PR_INK, PR_MELT, PR_WTH, PR_GROW,
+       PR_FEED, PR_SCAN, PR_COLOR, PR_COUNT };
 
 #define MAX_ROWS 12
 enum { ROW_CHOICE, ROW_LEVEL };

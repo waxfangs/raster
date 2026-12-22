@@ -29,7 +29,7 @@
 #include "bloop.h"
 #include "cam.h"
 
-#define VERSION "0.11.0"
+#define VERSION "0.12.0"
 #define PW 640              /* the processing size */
 #define PH 480
 #define FPS 30
@@ -890,10 +890,19 @@ static float frange(float a, float b) { return a + (b - a) * frand(); }
 
 static void surprise_into(Proc out[PR_COUNT])
 {
-    static const int pick[] = { PR_TIME, PR_PAT, PR_GEO, PR_MIR, PR_BEND, PR_GLT, PR_FEED, PR_SCAN, PR_COLOR };
+    static const int pick[] = { PR_TIME, PR_WEAVE, PR_PAT, PR_GEO, PR_MIR, PR_BEND, PR_GLT, PR_INK, PR_MELT, PR_WTH, PR_GROW,
+                                PR_FEED, PR_SCAN, PR_COLOR };
     const int np = (int)(sizeof(pick) / sizeof(pick[0]));
-    int chosen[PR_COUNT] = { 0 }, want = 2 + rand() % 3;
-    while (want > 0) { int q = pick[rand() % np]; if (!chosen[q]) { chosen[q] = 1; want--; } }
+    int chosen[PR_COUNT] = { 0 }, want = 2 + rand() % 3, heavy = 0;
+    /* the heavy ones (GROWTH, INK, and GLITCH's sort and smear, see below) one at a time, so a
+     * surprise never asks too much of the Brick */
+    while (want > 0) {
+        int q = pick[rand() % np];
+        if (chosen[q]) continue;
+        int h = q == PR_GROW || q == PR_INK;
+        if (h && heavy) continue;
+        chosen[q] = 1; want--; heavy |= h;
+    }
     for (int p = 0; p < PR_COUNT; p++) {
         if (p == PR_CLIP) continue;
         Proc *o = &out[p];
@@ -909,8 +918,14 @@ static void surprise_into(Proc out[PR_COUNT])
             int c = rand() % d->row[r].n;
             if (p == PR_PAT && r == 1 && c == 2) c = 0;                         /* not MATTE ONLY: that shows nothing */
             if (p == PR_GEO && !strcmp(d->row[r].label, "EDGES") && c == 3) c = 0;   /* no black edges */
+            if (p == PR_GLT && r == 0 && heavy && c != 1 && c != 3) c = rand() % 2 ? 1 : 3;   /* no sort or smear with GROWTH or INK */
+            if (p == PR_GROW && r == 1 && c == 3 && rand() % 2) c = 0;                       /* NEGATIVE hides a lot: less often */
             o->v[r] = (float)c;
         }
+        if (p == PR_WTH) o->x = frange(.55f, .9f);       /* soon enough to see it happen */
+        if (p == PR_GROW) o->x = frange(.3f, .7f);
+        if (p == PR_WEAVE) o->y = frange(.2f, .6f);
+        if (p == PR_INK || p == PR_MELT) o->y = frange(.5f, .9f);
         if (frand() < .4f) {             /* sometimes it moves by itself: slow or medium, smooth or drifting */
             o->v[ROW_WOBBLE(d)] = (float)(1 + rand() % 2);
             o->v[ROW_WSHAPE(d)] = rand() % 2 ? 3 : 0;
@@ -1618,18 +1633,20 @@ static void draw_hud(int sw, int sh, double now, float fps)
         T(x + 30, hud_on ? 12 : 14, 22, C_WHITE, b);
     }
     if (hud_on) {
-        /* the process row: all ten, in chain order */
+        /* the process row: all of them, in chain order (sixteen: the code on top, its on/off
+         * light underneath, so they fit side by side) */
         float y0 = 768 - 176;
         R(0, y0, W, 176, C_PANEL);
         R(0, y0, W, 1, C_LINE);
-        float gap = 6, tw = (W - 32 - gap * (PR_COUNT - 1)) / PR_COUNT;
+        float gap = 5, tw = (W - 32 - gap * (PR_COUNT - 1)) / PR_COUNT;
         for (int i = 0; i < PR_COUNT; i++) {
             float x = 16 + i * (tw + gap), y = y0 + 10;
             int s = i == sel, on = pr[i].on;
             R(x, y, tw, 40, s ? 0xffb02e30u : 0x121214ccu);
             hud_frame(x * k, y * k, tw * k, 40 * k, (s ? 2 : 1) * k, s ? C_AMBER : C_LINE);
-            if (on) R(x + tw - 16, y + 7, 9, 9, C_TEAL); else hud_frame((x + tw - 16) * k, (y + 7) * k, 9 * k, 9 * k, 1.5f * k, C_DIM);
-            T(x + 10, y + 8, 21, s ? C_AMBER : on ? C_WHITE : C_DIM, PROC_DEF[i].code);
+            float cw = hud_text_w(18 * k, PROC_DEF[i].code) / k;
+            T(x + (tw - cw) / 2, y + 5, 18, s ? C_AMBER : on ? C_WHITE : C_DIM, PROC_DEF[i].code);
+            if (on) R(x + tw / 2 - 9, y + 30, 18, 5, C_TEAL); else hud_frame((x + tw / 2 - 9) * k, (y + 30) * k, 18 * k, 5 * k, 1.f * k, C_DIM);
         }
         const ProcDef *d = &PROC_DEF[sel];
         const Proc *p = &pr[sel];
